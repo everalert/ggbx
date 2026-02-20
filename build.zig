@@ -53,6 +53,30 @@ fn bin_ggbx(b: *Build, opts: *const GlobalOptions) *StepCompile {
     //    bin.root_module.linkLibrary(sdl_lib);
     //}
 
+    // TODO: verify boot rom checksums at compile time
+    // NOTE: user must provide their own boot roms and place them in `.boot`
+    //  see https://gbdev.gg8.se/files/roms/bootroms/
+    // zig fmt: off
+    const assets = [_]struct { []const u8, []const u8 }{
+        .{ "boot-dmg0",          ".boot/dmg0_boot.bin" },
+        //.{ "boot-dmg",           ".boot/dmg_boot.bin" },
+        //.{ "boot-mgb",           ".boot/mgb_boot.bin" },
+        //.{ "boot-cgb0",          ".boot/cgb0_boot.bin" },
+        //.{ "boot-cgb",           ".boot/cgb_boot.bin" },
+        //.{ "boot-cgbE",          ".boot/cgbE_boot.bin" },
+        //.{ "boot-cgb-agb0",      ".boot/cgb_agb0_boot.bin" },
+        //.{ "boot-cgb-agb",       ".boot/cgb_agb_boot.bin" },
+        //.{ "boot-sgb",           ".boot/sgb_boot.bin" },
+        //.{ "boot-sgb2",          ".boot/sgb2_boot.bin" },
+        //.{ "boot-fortune",       ".boot/fortune_boot.bin" },
+        //.{ "boot-gamefighter",   ".boot/gamefighter_boot.bin" },
+        //.{ "boot-kongfeng-gbbc", ".boot/kongfeng_gbbc_boot.bin" },
+        //.{ "boot-maxstation",    ".boot/maxstation_boot.bin" },
+    };
+    // zig fmt: on
+    for (assets) |asset|
+        bin.root_module.addAnonymousImport(asset[0], .{ .root_source_file = b.path(asset[1]) });
+
     return bin;
 }
 

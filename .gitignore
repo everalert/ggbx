@@ -1,6 +1,7 @@
 .notes/
 .release/
 .testing/
+.boot/
 .games/
 
 .zig-cache/

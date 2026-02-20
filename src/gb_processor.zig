@@ -1,0 +1,187 @@
+const Processor = @This();
+
+const std = @import("std");
+const assert = std.debug.assert;
+const panic = std.debug.panic;
+
+const Instruction = @import("gb_instruction.zig");
+
+Memory: []u8,
+
+// register file
+IR: u8,
+IE: u8,
+R: [8]u8, // B C D E H L F A; ordered specifically for instruction compatibility
+PC: u16,
+SP: u16,
+
+//ALU1: u8,
+//ALU2: u8,
+//IDU: u16,
+
+pub const start = std.mem.zeroes(Processor);
+
+// TODO: verify bit order is correct
+pub const Flags = packed struct(u8) { _: u4, C: bool, H: bool, N: bool, Z: bool };
+
+inline fn BC(self: *Processor) *u16 {
+    return @alignCast(std.mem.bytesAsValue(u16, self.R[0..1]));
+}
+
+inline fn DE(self: *Processor) *u16 {
+    return @alignCast(std.mem.bytesAsValue(u16, self.R[2..3]));
+}
+
+inline fn HL(self: *Processor) *u16 {
+    return @alignCast(std.mem.bytesAsValue(u16, self.R[4..5]));
+}
+
+inline fn F(self: *Processor) *Flags {
+    return @ptrCast(&self.R[6]);
+}
+
+pub fn tick(self: *Processor, memory: []const u8) !void {
+    const inst_data = memory[self.PC];
+    const inst: Instruction = .decode(inst_data, self.IR);
+    self.IR = inst_data;
+    self.PC += 1;
+
+    op: switch (inst.opcode) {
+        .LD => {
+            assert(inst.operand1.kind.bus_size() == inst.operand2.kind.bus_size());
+            const value = self.operand_read(inst.operand2);
+            self.operand_write(inst.operand1, value);
+        },
+        .JR => {
+            assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
+            assert(inst.operand2.kind == .IMM8);
+            const offset: i8 = @bitCast(@as(u8, @truncate(self.operand_read(inst.operand2))));
+            if (inst.operand1.kind == .None or !self.F().Z) {
+                const pc = @as(i16, @bitCast(self.PC)) + offset;
+                self.PC = @bitCast(pc);
+            }
+        },
+        .XOR => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always XOR A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const value = self.operand_read(inst.operand2);
+            self.R[7] = self.R[7] ^ @as(u8, @truncate(value));
+        },
+        .BIT => {
+            assert(inst.operand1.kind == .Value);
+            assert(inst.operand2.kind == .R);
+            const value: u8 = @truncate(self.operand_read(inst.operand2));
+            const mask = @as(u8, 1) << @as(u3, @truncate(inst.operand1.value));
+            const flags = self.F();
+            flags.Z = (value & mask) == 0;
+            flags.N = false;
+            flags.H = true;
+        },
+        .RES => {
+            assert(inst.operand1.kind == .Value);
+            assert(inst.operand2.kind == .R);
+            const value: u8 = @truncate(self.operand_read(inst.operand2));
+            const mask = @as(u8, 1) << @as(u3, @truncate(inst.operand1.value));
+            self.operand_write(inst.operand2, value & ~mask);
+        },
+        .SET => {
+            assert(inst.operand1.kind == .Value);
+            assert(inst.operand2.kind == .R);
+            const value: u8 = @truncate(self.operand_read(inst.operand2));
+            const mask = @as(u8, 1) << @as(u3, @truncate(inst.operand1.value));
+            self.operand_write(inst.operand2, value | mask);
+        },
+        .PREFIX => {},
+        .NOIMPL => panic("instruction not implemented\n{f}\n{f}\n", .{ inst, self }),
+        else => continue :op .NOIMPL,
+    }
+}
+
+pub fn memory_write(self: *Processor, addr: u16, value: u8) void {
+    self.Memory[addr] = value;
+}
+
+pub fn memory_read(self: *Processor, addr: u16) u8 {
+    return self.Memory[addr];
+}
+
+pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
+    assert(op.kind.bus_size() > 0);
+    assert(op.kind.bus_size() < 3);
+    var value: u16 = 0;
+    switch (op.kind.bus_size()) {
+        1 => switch (op.kind) {
+            .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
+                value = self.memory_read(self.HL().*);
+            } else {
+                value = self.R[op.value];
+            },
+            .IMM8 => {
+                defer self.PC += 1;
+                value = self.memory_read(self.PC);
+            },
+            .RP3 => panic("operand reader not implemented: {f}", .{op}),
+            else => unreachable,
+        },
+        2 => switch (op.kind) {
+            .IMM16 => {
+                defer self.PC += 2;
+                value = self.memory_read(self.PC + 1);
+                value = (value << 8) | self.memory_read(self.PC);
+            },
+            .RP1, .RP2, .IMM16i => panic("operand reader not implemented: {f}", .{op}),
+            else => unreachable,
+        },
+        else => unreachable,
+    }
+    return value;
+}
+
+pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void {
+    assert(op.kind.bus_size() > 0);
+    assert(op.kind.bus_size() < 3);
+    switch (op.kind.bus_size()) {
+        1 => switch (op.kind) {
+            .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
+                self.memory_write(self.HL().*, @truncate(value));
+            } else {
+                self.R[op.value] = @truncate(value);
+            },
+            .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
+                .BCi => self.memory_write(self.BC().*, @truncate(value)),
+                .DEi => self.memory_write(self.DE().*, @truncate(value)),
+                .HLpi, .HLmi => |v| {
+                    const hl = self.HL().*;
+                    self.memory_write(hl, @truncate(value));
+                    self.HL().* = if (v == .HLpi) hl +% 1 else hl -% 1;
+                },
+            },
+            .IMM8 => panic("operand writer not implemented: {f}", .{op}),
+            else => unreachable,
+        },
+        2 => switch (op.kind) {
+            .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                .BC => self.BC().* = value,
+                .DE => self.DE().* = value,
+                .HL => self.HL().* = value,
+                .SP => self.SP = value,
+            },
+            .RP2, .IMM16, .IMM16i => panic("operand writer not implemented: {f}", .{op}),
+            else => unreachable,
+        },
+        else => unreachable,
+    }
+}
+
+pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+    try writer.print("CPU(", .{});
+    try writer.print(
+        "IR:{X:0>2} IE:{X:0>2} PC:{X:0>4} SP:{X:0>4}",
+        .{ self.IR, self.IE, self.PC, self.SP },
+    );
+    try writer.print(
+        " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{X:0>2} A:{X:0>2}",
+        .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], self.R[6], self.R[7] },
+    );
+    try writer.print(")", .{});
+}
