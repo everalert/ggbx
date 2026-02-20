@@ -6,7 +6,12 @@ const panic = std.debug.panic;
 
 const Instruction = @import("gb_instruction.zig");
 
-Memory: []u8,
+// RAM
+ROM: []u8,
+WRAM: []u8,
+VRAM: []u8,
+BOOT: [0x100]u8,
+IOREG: [0x100]u8, // IO, HRAM, IER
 
 // register file
 IR: u8,
@@ -40,8 +45,8 @@ inline fn F(self: *Processor) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
-pub fn tick(self: *Processor, memory: []const u8) !void {
-    const inst_data = memory[self.PC];
+pub fn tick(self: *Processor) !void {
+    const inst_data = self.memory_read(self.PC);
     const inst: Instruction = .decode(inst_data, self.IR);
     self.IR = inst_data;
     self.PC += 1;
@@ -174,12 +179,28 @@ pub fn tick(self: *Processor, memory: []const u8) !void {
     }
 }
 
+pub inline fn memory_map(self: *Processor, addr: u16) *u8 {
+    return switch (addr) {
+        0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.ROM[addr] else &self.BOOT[addr],
+        0x0100...0x3FFF => &self.ROM[addr],
+        0x4000...0x7FFF => &self.ROM[addr], // TODO: MBC
+        0x8000...0x9FFF => &self.VRAM[addr & 0x1FFF],
+        //0xA000...0xBFFF => // external RAM (cartridge)
+        0xC000...0xDFFF => &self.WRAM[addr & 0x1FFF],
+        0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF], // Echo RAM
+        //0xFE00...0xFE9F => // object attribute memory
+        //0xFEA0...0xFEFF => // "not usable" memory
+        0xFF00...0xFFFF => &self.IOREG[addr & 0xFF], // IO, HRAM, IER
+        else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
+    };
+}
+
 pub fn memory_write(self: *Processor, addr: u16, value: u8) void {
-    self.Memory[addr] = value;
+    self.memory_map(addr).* = value;
 }
 
 pub fn memory_read(self: *Processor, addr: u16) u8 {
-    return self.Memory[addr];
+    return self.memory_map(addr).*;
 }
 
 pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
