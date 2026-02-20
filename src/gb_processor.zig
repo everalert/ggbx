@@ -52,20 +52,97 @@ pub fn tick(self: *Processor, memory: []const u8) !void {
             const value = self.operand_read(inst.operand2);
             self.operand_write(inst.operand1, value);
         },
+        .CALL => {
+            assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
+            assert(inst.operand2.kind == .IMM16);
+            defer self.SP -= 2;
+            const addr = self.operand_read(inst.operand2);
+            self.memory_write(self.SP - 1, @truncate(addr >> 8));
+            self.memory_write(self.SP - 2, @truncate(addr));
+            self.PC = addr;
+        },
         .JR => {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
             assert(inst.operand2.kind == .IMM8);
             const offset: i8 = @bitCast(@as(u8, @truncate(self.operand_read(inst.operand2))));
             if (inst.operand1.kind == .None or !self.F().Z) {
-                const pc = @as(i16, @bitCast(self.PC)) + offset;
+                const pc = @as(i16, @bitCast(self.PC)) +% offset; // FIXME: confirm if overflow is correct
                 self.PC = @bitCast(pc);
             }
+        },
+        .SUB => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const flags = self.F();
+            const value = self.R[7] -% self.operand_read(inst.operand2);
+            self.R[7] = @truncate(value);
+            flags.Z = (value | 0xFF) == 0;
+            flags.N = true;
+            flags.H = (value & 0x08) > 0;
+            flags.C = (value & 0x80) > 0;
+        },
+        .SBC => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SBC A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const flags = self.F();
+            const value = self.R[7] -% self.operand_read(inst.operand2) -% @intFromBool(flags.C);
+            self.R[7] = @truncate(value);
+            flags.Z = (value | 0xFF) == 0;
+            flags.N = true;
+            flags.H = (value & 0x08) > 0;
+            flags.C = (value & 0x80) > 0;
+        },
+        .CP => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always CP A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const flags = self.F();
+            const value = self.R[7] -% self.operand_read(inst.operand2);
+            flags.Z = (value | 0xFF) == 0;
+            flags.N = true;
+            flags.H = (value & 0x08) > 0;
+            flags.C = (value & 0x80) > 0;
         },
         .XOR => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always XOR A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
             const value = self.operand_read(inst.operand2);
             self.R[7] = self.R[7] ^ @as(u8, @truncate(value));
+        },
+        .PUSH => {
+            assert(inst.operand1.kind == .RP2);
+            defer self.SP -= 2;
+            const value = self.operand_read(inst.operand1);
+            self.memory_write(self.SP - 1, @truncate(value >> 8));
+            self.memory_write(self.SP - 2, @truncate(value));
+        },
+        .POP => {
+            assert(inst.operand1.kind == .RP2);
+            defer self.SP += 2;
+            const lsb = self.memory_read(self.SP + 0);
+            const msb = self.memory_read(self.SP + 1);
+            self.operand_write(inst.operand1, (@as(u16, @intCast(msb)) << 8) | lsb);
+        },
+        .INC => {
+            assert(inst.operand1.kind == .R or inst.operand1.kind == .RP1);
+            const value = self.operand_read(inst.operand1) +% 1; // FIXME: confirm if overflow is correct
+            self.operand_write(inst.operand1, value);
+            if (inst.operand1.kind == .R) {
+                const flags = self.F();
+                flags.Z = (value | 0xFF) == 0;
+                flags.N = false;
+                flags.H = (value & 0x08) > 0;
+            }
+        },
+        .DEC => {
+            assert(inst.operand1.kind == .R or inst.operand1.kind == .RP1);
+            const value = self.operand_read(inst.operand1) -% 1; // FIXME: confirm if overflow is correct
+            self.operand_write(inst.operand1, value);
+            if (inst.operand1.kind == .R) {
+                const flags = self.F();
+                flags.Z = (value | 0xFF) == 0;
+                flags.N = true;
+                flags.H = (value & 0x08) > 0;
+            }
         },
         .BIT => {
             assert(inst.operand1.kind == .Value);
@@ -116,11 +193,29 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
             } else {
                 value = self.R[op.value];
             },
+            .FF00i_R => {
+                const r = self.operand_read(.kv(.R, op.value));
+                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                value = self.memory_read(addr);
+            },
+            .FF00i_IMM8 => {
+                const r = self.operand_read(.k(.IMM8));
+                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                value = self.memory_read(addr);
+            },
             .IMM8 => {
                 defer self.PC += 1;
                 value = self.memory_read(self.PC);
             },
-            .RP3 => panic("operand reader not implemented: {f}", .{op}),
+            .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
+                .BCi => value = self.memory_read(self.BC().*),
+                .DEi => value = self.memory_read(self.DE().*),
+                .HLpi, .HLmi => |v| {
+                    const hl = self.HL().*;
+                    value = self.memory_read(hl);
+                    self.HL().* = if (v == .HLpi) hl +% 1 else hl -% 1;
+                },
+            },
             else => unreachable,
         },
         2 => switch (op.kind) {
@@ -129,7 +224,19 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                 value = self.memory_read(self.PC + 1);
                 value = (value << 8) | self.memory_read(self.PC);
             },
-            .RP1, .RP2, .IMM16i => panic("operand reader not implemented: {f}", .{op}),
+            .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                .BC => value = self.BC().*,
+                .DE => value = self.DE().*,
+                .HL => value = self.HL().*,
+                .SP => value = self.SP,
+            },
+            .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
+                .BC => value = self.BC().*,
+                .DE => value = self.DE().*,
+                .HL => value = self.HL().*,
+                .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
+            },
+            .IMM16i, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
             else => unreachable,
         },
         else => unreachable,
@@ -146,6 +253,16 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
                 self.memory_write(self.HL().*, @truncate(value));
             } else {
                 self.R[op.value] = @truncate(value);
+            },
+            .FF00i_R => {
+                const r = self.operand_read(.kv(.R, op.value));
+                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                self.memory_write(addr, @truncate(value));
+            },
+            .FF00i_IMM8 => {
+                const r = self.operand_read(.k(.IMM8));
+                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                self.memory_write(addr, @truncate(value));
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
                 .BCi => self.memory_write(self.BC().*, @truncate(value)),
@@ -166,7 +283,16 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
                 .HL => self.HL().* = value,
                 .SP => self.SP = value,
             },
-            .RP2, .IMM16, .IMM16i => panic("operand writer not implemented: {f}", .{op}),
+            .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
+                .BC => self.BC().* = value,
+                .DE => self.DE().* = value,
+                .HL => self.HL().* = value,
+                .AF => {
+                    self.R[7] = @truncate(value >> 8); // A
+                    self.R[6] = @truncate(value); // F
+                },
+            },
+            .IMM16, .IMM16i, .RP1_IMM8 => panic("operand writer not implemented: {f}", .{op}),
             else => unreachable,
         },
         else => unreachable,

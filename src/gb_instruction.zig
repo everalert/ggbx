@@ -37,7 +37,8 @@ pub const Operand = packed struct(u8) {
 
     pub const Kind = enum(u4) {
         // zig fmt: off
-        None, Value, R, RP1, RP2, RP3, CC, IMM8, IMM16, IMM16i,
+        None, Value, R, RP1, RP2, RP3, CC, IMM8, IMM16, IMM16i, // standard
+        FF00i_IMM8, FF00i_R, RP1_IMM8, // special cases
         // zig fmt: on
 
         pub fn bus_size(kind: Kind) u2 {
@@ -45,27 +46,29 @@ pub const Operand = packed struct(u8) {
                 .None, .Value, .CC => 0,
                 .R, .RP3, .IMM8 => 1,
                 .RP1, .RP2, .IMM16, .IMM16i => 2,
+                .FF00i_IMM8, .FF00i_R => 1,
+                .RP1_IMM8 => 2,
             };
         }
     };
 
-    const none = Operand{ .kind = .None, .value = 0 };
+    pub const none = Operand{ .kind = .None, .value = 0 };
 
-    inline fn k(kind: Kind) Operand {
+    pub inline fn k(kind: Kind) Operand {
         return .{ .kind = kind, .value = 0 };
     }
 
-    inline fn kv(kind: Kind, value: u4) Operand {
+    pub inline fn kv(kind: Kind, value: u4) Operand {
         return .{ .kind = kind, .value = value };
     }
 
     pub fn format(self: Operand, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("{t}", .{self.kind});
         switch (self.kind) {
-            .None, .IMM8, .IMM16, .IMM16i => {},
+            .None, .IMM8, .IMM16, .IMM16i, .FF00i_IMM8 => {},
             .Value => try writer.print("({d})", .{self.value}),
-            .R => try writer.print("({t})", .{@as(R, @enumFromInt(self.value))}),
-            .RP1 => try writer.print("({t})", .{@as(RP1, @enumFromInt(self.value))}),
+            .R, .FF00i_R => try writer.print("({t})", .{@as(R, @enumFromInt(self.value))}),
+            .RP1, .RP1_IMM8 => try writer.print("({t})", .{@as(RP1, @enumFromInt(self.value))}),
             .RP2 => try writer.print("({t})", .{@as(RP2, @enumFromInt(self.value))}),
             .RP3 => try writer.print("({t})", .{@as(RP3, @enumFromInt(self.value))}),
             .CC => try writer.print("({t})", .{@as(CC, @enumFromInt(self.value))}),
@@ -130,6 +133,8 @@ pub fn decode(data: u8, prev: u8) Instruction {
         3 => switch (XYZ.z) {
             0 => switch (XYZ.y) {
                 0...3 => .one(.RET, .kv(.CC, XYZ.y)),
+                4 => .two(.LD, .k(.FF00i_IMM8), .kv(.R, @intFromEnum(R.A))),
+                6 => .two(.LD, .kv(.R, @intFromEnum(R.A)), .k(.FF00i_IMM8)),
                 else => panic("opcode not implemented: {X:0>2}", .{data}), // FIXME: impl
             },
             1 => switch (XPQZ.q) {
@@ -143,7 +148,14 @@ pub fn decode(data: u8, prev: u8) Instruction {
             },
             2 => switch (XYZ.y) {
                 0...3 => .two(.JP, .kv(.CC, XYZ.y), .k(.IMM16)),
-                else => panic("opcode not implemented: {X:0>2}", .{data}), // FIXME: impl
+                4...7 => ins: {
+                    const op_mem: Operand = if (XPQZ.q == 0) .kv(.FF00i_R, @intFromEnum(R.C)) else .k(.IMM16i);
+                    break :ins switch (XYZ.y) {
+                        4, 5 => .two(.LD, op_mem, .kv(.R, @intFromEnum(R.A))),
+                        6, 7 => .two(.LD, .kv(.R, @intFromEnum(R.A)), op_mem),
+                        else => unreachable,
+                    };
+                },
             },
             3 => switch (XYZ.y) {
                 0 => .one(.JP, .k(.IMM16)),
@@ -159,7 +171,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
             5 => switch (XPQZ.q) {
                 0 => .one(.PUSH, .kv(.RP2, XPQZ.p)),
                 1 => switch (XPQZ.p) {
-                    0 => .one(.CALL, .k(.IMM16)),
+                    0 => .two(.CALL, .none, .k(.IMM16)),
                     else => panic("invalid opcode: {X:0>2}", .{data}),
                 },
             },
