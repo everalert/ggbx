@@ -140,7 +140,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
             1 => switch (XPQZ.q) {
                 0 => .one(.POP, .kv(.RP2, XPQZ.p)),
                 1 => switch (XPQZ.p) {
-                    0 => .one(.RET, .kv(.RP2, XPQZ.p)),
+                    0 => .zero(.RET),
                     1 => .one(.RETI, .kv(.RP2, XPQZ.p)),
                     2 => .one(.JP, .kv(.RP1, @intFromEnum(RP1.HL))),
                     3 => .two(.LD, .kv(.RP1, @intFromEnum(RP1.SP)), .kv(.RP1, @intFromEnum(RP1.HL))),

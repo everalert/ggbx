@@ -20,6 +20,9 @@ R: [8]u8, // B C D E H L F A; ordered specifically for instruction compatibility
 PC: u16,
 SP: u16,
 
+ClockRate: u64, // 4194304
+ClockCycle: u64, // t-cycles
+
 //ALU1: u8,
 //ALU2: u8,
 //IDU: u16,
@@ -33,19 +36,59 @@ inline fn BC(self: *Processor) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[0..1]));
 }
 
+inline fn BCw(self: *Processor, value: u16) void {
+    self.BC().* = std.mem.nativeToBig(u16, value);
+}
+
+inline fn BCr(self: *Processor) u16 {
+    return std.mem.bigToNative(u16, self.BC().*);
+}
+
 inline fn DE(self: *Processor) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[2..3]));
+}
+
+inline fn DEw(self: *Processor, value: u16) void {
+    self.DE().* = std.mem.nativeToBig(u16, value);
+}
+
+inline fn DEr(self: *Processor) u16 {
+    return std.mem.bigToNative(u16, self.DE().*);
 }
 
 inline fn HL(self: *Processor) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[4..5]));
 }
 
+inline fn HLw(self: *Processor, value: u16) void {
+    self.HL().* = std.mem.nativeToBig(u16, value);
+}
+
+inline fn HLr(self: *Processor) u16 {
+    return std.mem.bigToNative(u16, self.HL().*);
+}
+
 inline fn F(self: *Processor) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
+pub fn inc_mcycle(self: *Processor) void {
+    self.ClockCycle += 4;
+
+    if (self.ClockCycle % 456 == 0) { // LY
+        //std.log.debug("LY :: T{d:0>8} LY{d}", .{ self.ClockCycle, self.memory_map(0xFF44).* });
+        self.memory_map(0xFF44).* = @truncate((self.ClockCycle / 456) % 154);
+    }
+}
+
+pub inline fn inc_mcycle_n(self: *Processor, comptime n: usize) void {
+    inline for (0..n) |_| self.inc_mcycle();
+}
+
 pub fn tick(self: *Processor) !void {
+    if (self.ClockCycle % 4 != 0) return;
+    defer self.inc_mcycle();
+
     const inst_data = self.memory_read(self.PC);
     const inst: Instruction = .decode(inst_data, self.IR);
     self.IR = inst_data;
@@ -62,9 +105,20 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand2.kind == .IMM16);
             defer self.SP -= 2;
             const addr = self.operand_read(inst.operand2);
-            self.memory_write(self.SP - 1, @truncate(addr >> 8));
-            self.memory_write(self.SP - 2, @truncate(addr));
-            self.PC = addr;
+            if (inst.operand1.kind == .None or !self.F().Z) {
+                self.memory_write(self.SP - 1, @truncate(addr >> 8));
+                self.memory_write(self.SP - 2, @truncate(addr));
+                self.PC = addr;
+            }
+        },
+        .RET => {
+            assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
+            if (inst.operand1.kind == .None or !self.F().Z) {
+                defer self.SP += 2;
+                const lsb = self.memory_read(self.SP + 0);
+                const msb = self.memory_read(self.SP + 1);
+                self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
+            }
         },
         .JR => {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
@@ -81,7 +135,7 @@ pub fn tick(self: *Processor) !void {
             const flags = self.F();
             const value = self.R[7] -% self.operand_read(inst.operand2);
             self.R[7] = @truncate(value);
-            flags.Z = (value | 0xFF) == 0;
+            flags.Z = (value & 0xFF) == 0;
             flags.N = true;
             flags.H = (value & 0x08) > 0;
             flags.C = (value & 0x80) > 0;
@@ -92,7 +146,7 @@ pub fn tick(self: *Processor) !void {
             const flags = self.F();
             const value = self.R[7] -% self.operand_read(inst.operand2) -% @intFromBool(flags.C);
             self.R[7] = @truncate(value);
-            flags.Z = (value | 0xFF) == 0;
+            flags.Z = (value & 0xFF) == 0;
             flags.N = true;
             flags.H = (value & 0x08) > 0;
             flags.C = (value & 0x80) > 0;
@@ -102,7 +156,7 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
             const flags = self.F();
             const value = self.R[7] -% self.operand_read(inst.operand2);
-            flags.Z = (value | 0xFF) == 0;
+            flags.Z = (value & 0xFF) == 0;
             flags.N = true;
             flags.H = (value & 0x08) > 0;
             flags.C = (value & 0x80) > 0;
@@ -133,7 +187,7 @@ pub fn tick(self: *Processor) !void {
             self.operand_write(inst.operand1, value);
             if (inst.operand1.kind == .R) {
                 const flags = self.F();
-                flags.Z = (value | 0xFF) == 0;
+                flags.Z = (value & 0xFF) == 0;
                 flags.N = false;
                 flags.H = (value & 0x08) > 0;
             }
@@ -144,7 +198,7 @@ pub fn tick(self: *Processor) !void {
             self.operand_write(inst.operand1, value);
             if (inst.operand1.kind == .R) {
                 const flags = self.F();
-                flags.Z = (value | 0xFF) == 0;
+                flags.Z = (value & 0xFF) == 0;
                 flags.N = true;
                 flags.H = (value & 0x08) > 0;
             }
@@ -174,6 +228,7 @@ pub fn tick(self: *Processor) !void {
             self.operand_write(inst.operand2, value | mask);
         },
         .PREFIX => {},
+        .NOP => {},
         .NOIMPL => panic("instruction not implemented\n{f}\n{f}\n", .{ inst, self }),
         else => continue :op .NOIMPL,
     }
@@ -210,18 +265,18 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
-                value = self.memory_read(self.HL().*);
+                value = self.memory_read(self.HLr());
             } else {
                 value = self.R[op.value];
             },
             .FF00i_R => {
-                const r = self.operand_read(.kv(.R, op.value));
-                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                const r: u8 = @truncate(self.operand_read(.kv(.R, op.value)));
+                const addr = @as(u16, 0xFF00) | r;
                 value = self.memory_read(addr);
             },
             .FF00i_IMM8 => {
-                const r = self.operand_read(.k(.IMM8));
-                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                const r: u8 = @truncate(self.operand_read(.k(.IMM8)));
+                const addr = @as(u16, 0xFF00) | r;
                 value = self.memory_read(addr);
             },
             .IMM8 => {
@@ -229,12 +284,12 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                 value = self.memory_read(self.PC);
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
-                .BCi => value = self.memory_read(self.BC().*),
-                .DEi => value = self.memory_read(self.DE().*),
+                .BCi => value = self.memory_read(self.BCr()),
+                .DEi => value = self.memory_read(self.DEr()),
                 .HLpi, .HLmi => |v| {
-                    const hl = self.HL().*;
+                    const hl = self.HLr();
                     value = self.memory_read(hl);
-                    self.HL().* = if (v == .HLpi) hl +% 1 else hl -% 1;
+                    self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
                 },
             },
             else => unreachable,
@@ -246,15 +301,15 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                 value = (value << 8) | self.memory_read(self.PC);
             },
             .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
-                .BC => value = self.BC().*,
-                .DE => value = self.DE().*,
-                .HL => value = self.HL().*,
+                .BC => value = self.BCr(),
+                .DE => value = self.DEr(),
+                .HL => value = self.HLr(),
                 .SP => value = self.SP,
             },
             .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
-                .BC => value = self.BC().*,
-                .DE => value = self.DE().*,
-                .HL => value = self.HL().*,
+                .BC => value = self.BCr(),
+                .DE => value = self.DEr(),
+                .HL => value = self.HLr(),
                 .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
             },
             .IMM16i, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
@@ -271,27 +326,27 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
-                self.memory_write(self.HL().*, @truncate(value));
+                self.memory_write(self.HLr(), @truncate(value));
             } else {
                 self.R[op.value] = @truncate(value);
             },
             .FF00i_R => {
-                const r = self.operand_read(.kv(.R, op.value));
-                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                const r: u8 = @truncate(self.operand_read(.kv(.R, op.value)));
+                const addr = @as(u16, 0xFF00) | r;
                 self.memory_write(addr, @truncate(value));
             },
             .FF00i_IMM8 => {
-                const r = self.operand_read(.k(.IMM8));
-                const addr = (r | @as(u16, if (r >= 0x80) 0xFF00 else 0x0000)) +% 0xFF00;
+                const r: u8 = @truncate(self.operand_read(.k(.IMM8)));
+                const addr = @as(u16, 0xFF00) | r;
                 self.memory_write(addr, @truncate(value));
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
-                .BCi => self.memory_write(self.BC().*, @truncate(value)),
-                .DEi => self.memory_write(self.DE().*, @truncate(value)),
+                .BCi => self.memory_write(self.BCr(), @truncate(value)),
+                .DEi => self.memory_write(self.DEr(), @truncate(value)),
                 .HLpi, .HLmi => |v| {
-                    const hl = self.HL().*;
+                    const hl = self.HLr();
                     self.memory_write(hl, @truncate(value));
-                    self.HL().* = if (v == .HLpi) hl +% 1 else hl -% 1;
+                    self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
                 },
             },
             .IMM8 => panic("operand writer not implemented: {f}", .{op}),
@@ -299,15 +354,15 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
         },
         2 => switch (op.kind) {
             .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
-                .BC => self.BC().* = value,
-                .DE => self.DE().* = value,
-                .HL => self.HL().* = value,
+                .BC => self.BCw(value),
+                .DE => self.DEw(value),
+                .HL => self.HLw(value),
                 .SP => self.SP = value,
             },
             .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
-                .BC => self.BC().* = value,
-                .DE => self.DE().* = value,
-                .HL => self.HL().* = value,
+                .BC => self.BCw(value),
+                .DE => self.DEw(value),
+                .HL => self.HLw(value),
                 .AF => {
                     self.R[7] = @truncate(value >> 8); // A
                     self.R[6] = @truncate(value); // F
