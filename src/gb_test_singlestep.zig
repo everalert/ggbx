@@ -29,7 +29,9 @@ fn run_single_test(alloc: Allocator, file: []const u8) !bool {
         }
 
         if (!t.final.check(&cpu)) {
-            std.log.err("\nfailed test: {s}", .{t.name});
+            std.log.err(" ", .{});
+            std.log.err("FAILED {s}", .{t.name});
+            std.log.err("initial:  {f}", .{t.initial});
             std.log.err("CPU", .{});
             std.log.err("  result:   {f}", .{cpu});
             std.log.err("  expected: {f}", .{t.final});
@@ -49,7 +51,11 @@ fn run_single_test(alloc: Allocator, file: []const u8) !bool {
 }
 
 test {
-    _ = try run_single_test(std.testing.allocator, TESTFILES[0]);
+    var success_count: usize = 0;
+    for (TESTFILES) |file|
+        success_count += @intFromBool(try run_single_test(std.testing.allocator, file));
+    std.log.err(" ", .{});
+    std.log.err("SUCCEEDED: {d}/{d}", .{ success_count, TESTFILES.len });
 }
 
 const TestFormat = struct {
@@ -88,6 +94,16 @@ const TestFormat = struct {
             //cpu.IME = self.ime; // FIXME: impl ime on cpu and enable here
             for (self.ram) |ram| cpu.memory.write(@truncate(ram[0]), @truncate(ram[1]));
         }
+
+        pub fn format(self: CPUStateInitial, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            try writer.print("CPU(", .{});
+            try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4}", .{ self.pc, self.sp });
+            try writer.print(
+                " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
+                .{ self.b, self.c, self.d, self.e, self.h, self.l, self.f, self.a },
+            );
+            try writer.print(")", .{});
+        }
     };
 
     const CPUStateFinal = struct {
@@ -124,9 +140,9 @@ const TestFormat = struct {
 
         pub fn format(self: CPUStateFinal, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             try writer.print("CPU(", .{});
-            try writer.print("PC:{X:0>4} SP:{X:0>4}", .{ self.pc, self.sp });
+            try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4}", .{ self.pc, self.sp });
             try writer.print(
-                " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{X:0>2} A:{X:0>2}",
+                " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
                 .{ self.b, self.c, self.d, self.e, self.h, self.l, self.f, self.a },
             );
             try writer.print(")", .{});

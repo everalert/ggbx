@@ -8,6 +8,7 @@ const Instruction = @import("gb_instruction.zig");
 const Memory = @import("gb_memory.zig");
 
 memory: *Memory,
+mcycle_queue: usize, // FIXME: remove this, do timing entirely through bus emu
 
 // register file
 IR: u8,
@@ -79,6 +80,11 @@ pub fn inc_mcycle(self: *Processor) void {
     }
 }
 
+pub fn read_pc(self: *Processor) u8 {
+    defer self.PC +%= 1;
+    return self.memory.read(self.PC);
+}
+
 pub inline fn inc_mcycle_n(self: *Processor, comptime n: usize) void {
     inline for (0..n) |_| self.inc_mcycle();
 }
@@ -86,11 +92,14 @@ pub inline fn inc_mcycle_n(self: *Processor, comptime n: usize) void {
 pub fn tick(self: *Processor) !void {
     if (self.ClockCycle % 4 != 0) return;
     defer self.inc_mcycle();
+    if (self.mcycle_queue > 0) {
+        self.mcycle_queue -= 1;
+        return;
+    }
 
-    const inst_data = self.memory.read(self.PC);
+    const inst_data = self.read_pc();
     const inst: Instruction = .decode(inst_data, self.IR);
     self.IR = inst_data;
-    self.PC += 1;
 
     op: switch (inst.opcode) {
         .LD => {
@@ -123,47 +132,112 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand2.kind == .IMM8);
             const offset: i8 = @bitCast(@as(u8, @truncate(self.operand_read(inst.operand2))));
             if (inst.operand1.kind == .None or !self.F().Z) {
-                const pc = @as(i16, @bitCast(self.PC)) +% offset; // FIXME: confirm if overflow is correct
+                const pc = @as(i16, @bitCast(self.PC)) +% offset; // FIXME: confirm if this nonsense is necessary
                 self.PC = @bitCast(pc);
             }
+        },
+        .ADD => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p +% value_n;
+            self.R[7] = @truncate(value);
+            const flags = self.F();
+            flags.Z = (value & 0xFF) == 0;
+            flags.N = false;
+            flags.H = (value & 0x0F) < (value_p & 0x0F);
+            flags.C = value < value_p;
+        },
+        .ADC => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const flags = self.F();
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p +% value_n +% @intFromBool(flags.C);
+            self.R[7] = @truncate(value);
+            flags.Z = (value & 0xFF) == 0;
+            flags.N = false;
+            flags.H = (value & 0x0F) < (value_p & 0x0F);
+            flags.C = value < value_p;
         },
         .SUB => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
-            const flags = self.F();
-            const value = self.R[7] -% self.operand_read(inst.operand2);
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p -% value_n;
             self.R[7] = @truncate(value);
+            const flags = self.F();
             flags.Z = (value & 0xFF) == 0;
             flags.N = true;
-            flags.H = (value & 0x08) > 0;
-            flags.C = (value & 0x80) > 0;
+            flags.H = (value & 0x0F) > (value_p & 0x0F);
+            flags.C = value > value_p;
         },
         .SBC => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SBC A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
             const flags = self.F();
-            const value = self.R[7] -% self.operand_read(inst.operand2) -% @intFromBool(flags.C);
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p -% value_n -% @intFromBool(flags.C);
             self.R[7] = @truncate(value);
             flags.Z = (value & 0xFF) == 0;
             flags.N = true;
-            flags.H = (value & 0x08) > 0;
-            flags.C = (value & 0x80) > 0;
+            flags.H = (value & 0x0F) > (value_p & 0x0F);
+            flags.C = value > value_p;
         },
-        .CP => {
-            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always CP A, x
+        .AND => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always XOR A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p & value_n;
+            self.R[7] = @truncate(value);
             const flags = self.F();
-            const value = self.R[7] -% self.operand_read(inst.operand2);
             flags.Z = (value & 0xFF) == 0;
-            flags.N = true;
-            flags.H = (value & 0x08) > 0;
-            flags.C = (value & 0x80) > 0;
+            flags.N = false;
+            flags.H = true;
+            flags.C = false;
         },
         .XOR => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always XOR A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
-            const value = self.operand_read(inst.operand2);
-            self.R[7] = self.R[7] ^ @as(u8, @truncate(value));
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p ^ value_n;
+            self.R[7] = @truncate(value);
+            const flags = self.F();
+            flags.Z = (value & 0xFF) == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = false;
+        },
+        .OR => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always XOR A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p | value_n;
+            self.R[7] = @truncate(value);
+            const flags = self.F();
+            flags.Z = (value & 0xFF) == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = false;
+        },
+        .CP => {
+            assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always CP A, x
+            assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
+            const value_p: u8 = self.R[7];
+            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value = value_p -% value_n;
+            const flags = self.F();
+            flags.Z = (value & 0xFF) == 0;
+            flags.N = true;
+            flags.H = (value & 0x0F) > (value_p & 0x0F);
+            flags.C = value > value_p;
         },
         .PUSH => {
             assert(inst.operand1.kind == .RP2);
@@ -181,24 +255,24 @@ pub fn tick(self: *Processor) !void {
         },
         .INC => {
             assert(inst.operand1.kind == .R or inst.operand1.kind == .RP1);
-            const value = self.operand_read(inst.operand1) +% 1; // FIXME: confirm if overflow is correct
+            const value = self.operand_read(inst.operand1) +% 1;
             self.operand_write(inst.operand1, value);
             if (inst.operand1.kind == .R) {
                 const flags = self.F();
                 flags.Z = (value & 0xFF) == 0;
                 flags.N = false;
-                flags.H = (value & 0x08) > 0;
+                flags.H = (value & 0x0F) == 0;
             }
         },
         .DEC => {
             assert(inst.operand1.kind == .R or inst.operand1.kind == .RP1);
-            const value = self.operand_read(inst.operand1) -% 1; // FIXME: confirm if overflow is correct
+            const value = self.operand_read(inst.operand1) -% 1;
             self.operand_write(inst.operand1, value);
             if (inst.operand1.kind == .R) {
                 const flags = self.F();
                 flags.Z = (value & 0xFF) == 0;
                 flags.N = true;
-                flags.H = (value & 0x08) > 0;
+                flags.H = (value & 0x0F) == 0xF;
             }
         },
         .BIT => {
@@ -239,6 +313,7 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
+                self.mcycle_queue += 1;
                 value = self.memory.read(self.HLr());
             } else {
                 value = self.R[op.value];
@@ -254,8 +329,8 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                 value = self.memory.read(addr);
             },
             .IMM8 => {
-                defer self.PC += 1;
-                value = self.memory.read(self.PC);
+                self.mcycle_queue += 1;
+                value = self.read_pc();
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
                 .BCi => value = self.memory.read(self.BCr()),
@@ -270,21 +345,26 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
         },
         2 => switch (op.kind) {
             .IMM16 => {
-                defer self.PC += 2;
-                value = self.memory.read(self.PC + 1);
-                value = (value << 8) | self.memory.read(self.PC);
+                value = self.read_pc();
+                value |= @as(u16, self.read_pc()) << 8;
             },
-            .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
-                .BC => value = self.BCr(),
-                .DE => value = self.DEr(),
-                .HL => value = self.HLr(),
-                .SP => value = self.SP,
+            .RP1 => {
+                self.mcycle_queue += 1;
+                switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                    .BC => value = self.BCr(),
+                    .DE => value = self.DEr(),
+                    .HL => value = self.HLr(),
+                    .SP => value = self.SP,
+                }
             },
-            .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
-                .BC => value = self.BCr(),
-                .DE => value = self.DEr(),
-                .HL => value = self.HLr(),
-                .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
+            .RP2 => {
+                self.mcycle_queue += 1;
+                switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
+                    .BC => value = self.BCr(),
+                    .DE => value = self.DEr(),
+                    .HL => value = self.HLr(),
+                    .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
+                }
             },
             .IMM16i, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
             else => unreachable,
@@ -300,6 +380,7 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
+                self.mcycle_queue += 1;
                 self.memory.write(self.HLr(), @truncate(value));
             } else {
                 self.R[op.value] = @truncate(value);
@@ -356,7 +437,7 @@ pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void 
         .{ self.IR, self.IE, self.PC, self.SP },
     );
     try writer.print(
-        " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{X:0>2} A:{X:0>2}",
+        " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
         .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], self.R[6], self.R[7] },
     );
     try writer.print(")", .{});
