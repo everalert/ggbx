@@ -37,15 +37,15 @@ pub const Operand = packed struct(u8) {
 
     pub const Kind = enum(u4) {
         // zig fmt: off
-        None, Value, R, RP1, RP2, RP3, CC, IMM8, IMM16, IMM16i, // standard
+        None, Value, R, RP1, RP2, RP3, CC, IMM8, IMM16, IMM16i, IMM16i2, // standard
         FF00i_IMM8, FF00i_R, RP1_IMM8, // special cases
         // zig fmt: on
 
         pub fn bus_size(kind: Kind) u2 {
             return switch (kind) {
                 .None, .Value, .CC => 0,
-                .R, .RP3, .IMM8 => 1,
-                .RP1, .RP2, .IMM16, .IMM16i => 2,
+                .R, .RP3, .IMM8, .IMM16i => 1,
+                .RP1, .RP2, .IMM16, .IMM16i2 => 2,
                 .FF00i_IMM8, .FF00i_R => 1,
                 .RP1_IMM8 => 2,
             };
@@ -65,7 +65,7 @@ pub const Operand = packed struct(u8) {
     pub fn format(self: Operand, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("{t}", .{self.kind});
         switch (self.kind) {
-            .None, .IMM8, .IMM16, .IMM16i, .FF00i_IMM8 => {},
+            .None, .IMM8, .IMM16, .IMM16i, .IMM16i2, .FF00i_IMM8 => {},
             .Value => try writer.print("({d})", .{self.value}),
             .R, .FF00i_R => try writer.print("({t})", .{@as(R, @enumFromInt(self.value))}),
             .RP1, .RP1_IMM8 => try writer.print("({t})", .{@as(RP1, @enumFromInt(self.value))}),
@@ -106,7 +106,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
         0 => switch (XYZ.z) {
             0 => switch (XYZ.y) {
                 0 => .zero(.NOP),
-                1 => .two(.LD, .k(.IMM16i), .kv(.RP1, @intFromEnum(RP1.SP))),
+                1 => .two(.LD, .k(.IMM16i2), .kv(.RP1, @intFromEnum(RP1.SP))),
                 2 => .zero(.STOP),
                 3 => .two(.JR, .none, .k(.IMM8)),
                 4...7 => .two(.JR, .kv(.CC, XYZ.y - 4), .k(.IMM8)),

@@ -96,22 +96,29 @@ pub fn inc_mcycle(self: *Processor) void {
     }
 }
 
-pub fn read_pc(self: *Processor) u8 {
+pub inline fn read_pc(self: *Processor) u8 {
     defer self.PC +%= 1;
-    self.mcycle_queue += 1;
-    return self.memory.read(self.PC);
+    return self.read_mem(self.PC);
 }
 
-pub fn read_sp(self: *Processor) u8 {
+pub inline fn read_sp(self: *Processor) u8 {
     defer self.SP +%= 1;
-    self.mcycle_queue += 1;
-    return self.memory.read(self.SP);
+    return self.read_mem(self.SP);
 }
 
-pub fn write_sp(self: *Processor, value: u8) void {
+pub inline fn write_sp(self: *Processor, value: u8) void {
     self.SP -%= 1;
+    return self.write_mem(self.SP, value);
+}
+
+pub inline fn write_mem(self: *Processor, addr: u16, value: u8) void {
     self.mcycle_queue += 1;
-    return self.memory.write(self.SP, value);
+    return self.memory.write(addr, value);
+}
+
+pub inline fn read_mem(self: *Processor, addr: u16) u8 {
+    self.mcycle_queue += 1;
+    return self.memory.read(addr);
 }
 
 pub fn tick(self: *Processor) !void {
@@ -352,33 +359,37 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
-                self.mcycle_queue += 1;
-                value = self.memory.read(self.HLr());
+                value = self.read_mem(self.HLr());
             } else {
                 value = self.R[op.value];
+            },
+            .RP3 => {
+                switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
+                    .BCi => value = self.read_mem(self.BCr()),
+                    .DEi => value = self.read_mem(self.DEr()),
+                    .HLpi, .HLmi => |v| {
+                        const hl = self.HLr();
+                        value = self.read_mem(hl);
+                        self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
+                    },
+                }
             },
             .FF00i_R => {
                 const r: u8 = @truncate(self.operand_read(.kv(.R, op.value)));
                 const addr = @as(u16, 0xFF00) | r;
-                value = self.memory.read(addr);
+                value = self.read_mem(addr);
             },
             .FF00i_IMM8 => {
                 const r: u8 = @truncate(self.operand_read(.k(.IMM8)));
                 const addr = @as(u16, 0xFF00) | r;
-                value = self.memory.read(addr);
+                value = self.read_mem(addr);
             },
             .IMM8 => {
-                //self.mcycle_queue += 1;
                 value = self.read_pc();
             },
-            .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
-                .BCi => value = self.memory.read(self.BCr()),
-                .DEi => value = self.memory.read(self.DEr()),
-                .HLpi, .HLmi => |v| {
-                    const hl = self.HLr();
-                    value = self.memory.read(hl);
-                    self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
-                },
+            .IMM16i => {
+                const addr = self.operand_read(.k(.IMM16));
+                value = self.read_mem(addr);
             },
             else => unreachable,
         },
@@ -406,7 +417,7 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                     .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
                 }
             },
-            .IMM16i, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
+            .IMM16i2, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
             else => unreachable,
         },
         else => unreachable,
@@ -420,29 +431,34 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
-                self.mcycle_queue += 1;
-                self.memory.write(self.HLr(), @truncate(value));
+                self.write_mem(self.HLr(), @truncate(value));
             } else {
                 self.R[op.value] = @truncate(value);
             },
             .FF00i_R => {
                 const r: u8 = @truncate(self.operand_read(.kv(.R, op.value)));
                 const addr = @as(u16, 0xFF00) | r;
-                self.memory.write(addr, @truncate(value));
+                self.write_mem(addr, @truncate(value));
             },
             .FF00i_IMM8 => {
                 const r: u8 = @truncate(self.operand_read(.k(.IMM8)));
                 const addr = @as(u16, 0xFF00) | r;
-                self.memory.write(addr, @truncate(value));
+                self.write_mem(addr, @truncate(value));
             },
-            .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
-                .BCi => self.memory.write(self.BCr(), @truncate(value)),
-                .DEi => self.memory.write(self.DEr(), @truncate(value)),
-                .HLpi, .HLmi => |v| {
-                    const hl = self.HLr();
-                    self.memory.write(hl, @truncate(value));
-                    self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
-                },
+            .RP3 => {
+                switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
+                    .BCi => self.write_mem(self.BCr(), @truncate(value)),
+                    .DEi => self.write_mem(self.DEr(), @truncate(value)),
+                    .HLpi, .HLmi => |v| {
+                        const hl = self.HLr();
+                        self.write_mem(hl, @truncate(value));
+                        self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
+                    },
+                }
+            },
+            .IMM16i => {
+                const addr = self.operand_read(.k(.IMM16));
+                self.write_mem(addr, @truncate(value));
             },
             .IMM8 => panic("operand writer not implemented: {f}", .{op}),
             else => unreachable,
@@ -469,7 +485,12 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
                     },
                 }
             },
-            .IMM16, .IMM16i, .RP1_IMM8 => panic("operand writer not implemented: {f}", .{op}),
+            .IMM16i2 => {
+                const addr = self.operand_read(.k(.IMM16));
+                self.write_mem(addr + 0, @truncate(value));
+                self.write_mem(addr + 1, @truncate(value >> 8));
+            },
+            .IMM16, .RP1_IMM8 => panic("operand writer not implemented: {f}", .{op}),
             else => unreachable,
         },
         else => unreachable,
