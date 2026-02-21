@@ -142,7 +142,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
                 1 => switch (XPQZ.p) {
                     0 => .zero(.RET),
                     1 => .one(.RETI, .kv(.RP2, XPQZ.p)),
-                    2 => .one(.JP, .kv(.RP1, @intFromEnum(RP1.HL))),
+                    2 => .two(.JP, .none, .kv(.RP1, @intFromEnum(RP1.HL))),
                     3 => .two(.LD, .kv(.RP1, @intFromEnum(RP1.SP)), .kv(.RP1, @intFromEnum(RP1.HL))),
                 },
             },
@@ -158,7 +158,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
                 },
             },
             3 => switch (XYZ.y) {
-                0 => .one(.JP, .k(.IMM16)),
+                0 => .two(.JP, .none, .k(.IMM16)),
                 1 => .zero(.PREFIX), // 0xCB
                 6 => .zero(.DI),
                 7 => .zero(.EI),

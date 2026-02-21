@@ -20,16 +20,27 @@ SP: u16,
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
 
-//ALU1: u8,
-//ALU2: u8,
-//IDU: u16,
-
 pub fn init(memory: *Memory) Processor {
     return std.mem.zeroInit(Processor, .{ .memory = memory });
 }
 
 // TODO: verify bit order is correct
-pub const Flags = packed struct(u8) { _: u4, C: bool, H: bool, N: bool, Z: bool };
+pub const Flags = packed struct(u8) {
+    _: u4,
+    C: bool,
+    H: bool,
+    N: bool,
+    Z: bool,
+
+    pub fn cond(self: Flags, cc: Instruction.CC) bool {
+        return switch (cc) {
+            .Z => self.Z,
+            .NZ => !self.Z,
+            .C => self.C,
+            .NC => !self.C,
+        };
+    }
+};
 
 inline fn BC(self: *Processor) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[0..1]));
@@ -71,7 +82,12 @@ inline fn F(self: *Processor) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
+pub inline fn inc_mcycle_n(self: *Processor, comptime n: usize) void {
+    inline for (0..n) |_| self.inc_mcycle();
+}
+
 pub fn inc_mcycle(self: *Processor) void {
+    self.mcycle_queue -|= 1;
     self.ClockCycle += 4;
 
     if (self.ClockCycle % 456 == 0) { // LY
@@ -82,20 +98,25 @@ pub fn inc_mcycle(self: *Processor) void {
 
 pub fn read_pc(self: *Processor) u8 {
     defer self.PC +%= 1;
+    self.mcycle_queue += 1;
     return self.memory.read(self.PC);
 }
 
-pub inline fn inc_mcycle_n(self: *Processor, comptime n: usize) void {
-    inline for (0..n) |_| self.inc_mcycle();
+pub fn read_sp(self: *Processor) u8 {
+    defer self.SP +%= 1;
+    self.mcycle_queue += 1;
+    return self.memory.read(self.SP);
+}
+
+pub fn write_sp(self: *Processor, value: u8) void {
+    self.SP -%= 1;
+    self.mcycle_queue += 1;
+    return self.memory.write(self.SP, value);
 }
 
 pub fn tick(self: *Processor) !void {
-    if (self.ClockCycle % 4 != 0) return;
-    defer self.inc_mcycle();
-    if (self.mcycle_queue > 0) {
-        self.mcycle_queue -= 1;
-        return;
-    }
+    self.inc_mcycle();
+    if (self.mcycle_queue > 0) return;
 
     const inst_data = self.read_pc();
     const inst: Instruction = .decode(inst_data, self.IR);
@@ -110,29 +131,49 @@ pub fn tick(self: *Processor) !void {
         .CALL => {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
             assert(inst.operand2.kind == .IMM16);
-            defer self.SP -= 2;
             const addr = self.operand_read(inst.operand2);
-            if (inst.operand1.kind == .None or !self.F().Z) {
-                self.memory.write(self.SP - 1, @truncate(addr >> 8));
-                self.memory.write(self.SP - 2, @truncate(addr));
+            if (inst.operand1.kind == .None or self.F().cond(@enumFromInt(inst.operand1.value))) {
+                self.write_sp(@truncate(self.PC >> 8));
+                self.write_sp(@truncate(self.PC));
+                self.mcycle_queue += 1;
                 self.PC = addr;
             }
         },
         .RET => {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
-            if (inst.operand1.kind == .None or !self.F().Z) {
-                defer self.SP += 2;
-                const lsb = self.memory.read(self.SP + 0);
-                const msb = self.memory.read(self.SP + 1);
+            self.mcycle_queue += 1;
+            if (inst.operand1.kind == .None or self.F().cond(@enumFromInt(inst.operand1.value))) {
+                const lsb = self.read_sp();
+                const msb = self.read_sp();
+                self.mcycle_queue += 1;
                 self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
+            }
+        },
+        .RST => {
+            assert(inst.operand1.kind == .Value);
+            const value = @as(u8, inst.operand1.value) * 8;
+            self.write_sp(@truncate(self.PC >> 8));
+            self.write_sp(@truncate(self.PC));
+            self.mcycle_queue += 1;
+            self.PC = value;
+        },
+        .JP => {
+            assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
+            assert(inst.operand2.kind == .IMM16 or inst.operand2.kind == .RP1);
+            const addr = self.operand_read(inst.operand2);
+            if (inst.operand1.kind == .None or self.F().cond(@enumFromInt(inst.operand1.value))) {
+                self.mcycle_queue += 1; // FIXME: should not be +1 if RP1 (JP HL), i think
+                self.PC = addr;
             }
         },
         .JR => {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
             assert(inst.operand2.kind == .IMM8);
+            // FIXME: confirm if this nonsense is necessary
             const offset: i8 = @bitCast(@as(u8, @truncate(self.operand_read(inst.operand2))));
-            if (inst.operand1.kind == .None or !self.F().Z) {
-                const pc = @as(i16, @bitCast(self.PC)) +% offset; // FIXME: confirm if this nonsense is necessary
+            if (inst.operand1.kind == .None or self.F().cond(@enumFromInt(inst.operand1.value))) {
+                self.mcycle_queue += 1;
+                const pc = @as(i16, @bitCast(self.PC)) +% offset;
                 self.PC = @bitCast(pc);
             }
         },
@@ -241,16 +282,14 @@ pub fn tick(self: *Processor) !void {
         },
         .PUSH => {
             assert(inst.operand1.kind == .RP2);
-            defer self.SP -= 2;
             const value = self.operand_read(inst.operand1);
-            self.memory.write(self.SP - 1, @truncate(value >> 8));
-            self.memory.write(self.SP - 2, @truncate(value));
+            self.write_sp(@truncate(value >> 8));
+            self.write_sp(@truncate(value));
         },
         .POP => {
             assert(inst.operand1.kind == .RP2);
-            defer self.SP += 2;
-            const lsb = self.memory.read(self.SP + 0);
-            const msb = self.memory.read(self.SP + 1);
+            const lsb = self.read_sp();
+            const msb = self.read_sp();
             self.operand_write(inst.operand1, (@as(u16, @intCast(msb)) << 8) | lsb);
         },
         .INC => {
@@ -329,7 +368,7 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                 value = self.memory.read(addr);
             },
             .IMM8 => {
-                self.mcycle_queue += 1;
+                //self.mcycle_queue += 1;
                 value = self.read_pc();
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
@@ -345,26 +384,22 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
         },
         2 => switch (op.kind) {
             .IMM16 => {
-                value = self.read_pc();
-                value |= @as(u16, self.read_pc()) << 8;
+                //self.mcycle_queue += 2;
+                const lsb = self.read_pc();
+                const msb = self.read_pc();
+                value = (@as(u16, msb) << 8) | lsb;
             },
-            .RP1 => {
-                self.mcycle_queue += 1;
-                switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
-                    .BC => value = self.BCr(),
-                    .DE => value = self.DEr(),
-                    .HL => value = self.HLr(),
-                    .SP => value = self.SP,
-                }
+            .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                .BC => value = self.BCr(),
+                .DE => value = self.DEr(),
+                .HL => value = self.HLr(),
+                .SP => value = self.SP,
             },
-            .RP2 => {
-                self.mcycle_queue += 1;
-                switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
-                    .BC => value = self.BCr(),
-                    .DE => value = self.DEr(),
-                    .HL => value = self.HLr(),
-                    .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
-                }
+            .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
+                .BC => value = self.BCr(),
+                .DE => value = self.DEr(),
+                .HL => value = self.HLr(),
+                .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
             },
             .IMM16i, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
             else => unreachable,
@@ -408,20 +443,26 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
             else => unreachable,
         },
         2 => switch (op.kind) {
-            .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
-                .BC => self.BCw(value),
-                .DE => self.DEw(value),
-                .HL => self.HLw(value),
-                .SP => self.SP = value,
+            .RP1 => {
+                self.mcycle_queue += 1;
+                switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                    .BC => self.BCw(value),
+                    .DE => self.DEw(value),
+                    .HL => self.HLw(value),
+                    .SP => self.SP = value,
+                }
             },
-            .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
-                .BC => self.BCw(value),
-                .DE => self.DEw(value),
-                .HL => self.HLw(value),
-                .AF => {
-                    self.R[7] = @truncate(value >> 8); // A
-                    self.R[6] = @truncate(value); // F
-                },
+            .RP2 => {
+                self.mcycle_queue += 1;
+                switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
+                    .BC => self.BCw(value),
+                    .DE => self.DEw(value),
+                    .HL => self.HLw(value),
+                    .AF => {
+                        self.R[7] = @truncate(value >> 8); // A
+                        self.R[6] = @truncate(value); // F
+                    },
+                }
             },
             .IMM16, .IMM16i, .RP1_IMM8 => panic("operand writer not implemented: {f}", .{op}),
             else => unreachable,
