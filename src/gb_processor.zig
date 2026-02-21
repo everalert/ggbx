@@ -5,13 +5,9 @@ const assert = std.debug.assert;
 const panic = std.debug.panic;
 
 const Instruction = @import("gb_instruction.zig");
+const Memory = @import("gb_memory.zig");
 
-// RAM
-ROM: []u8,
-WRAM: []u8,
-VRAM: []u8,
-BOOT: [0x100]u8,
-IOREG: [0x100]u8, // IO, HRAM, IER
+memory: *Memory,
 
 // register file
 IR: u8,
@@ -27,7 +23,9 @@ ClockCycle: u64, // t-cycles
 //ALU2: u8,
 //IDU: u16,
 
-pub const start = std.mem.zeroes(Processor);
+pub fn init(memory: *Memory) Processor {
+    return std.mem.zeroInit(Processor, .{ .memory = memory });
+}
 
 // TODO: verify bit order is correct
 pub const Flags = packed struct(u8) { _: u4, C: bool, H: bool, N: bool, Z: bool };
@@ -77,7 +75,7 @@ pub fn inc_mcycle(self: *Processor) void {
 
     if (self.ClockCycle % 456 == 0) { // LY
         //std.log.debug("LY :: T{d:0>8} LY{d}", .{ self.ClockCycle, self.memory_map(0xFF44).* });
-        self.memory_map(0xFF44).* = @truncate((self.ClockCycle / 456) % 154);
+        self.memory.write(0xFF44, @truncate((self.ClockCycle / 456) % 154));
     }
 }
 
@@ -89,7 +87,7 @@ pub fn tick(self: *Processor) !void {
     if (self.ClockCycle % 4 != 0) return;
     defer self.inc_mcycle();
 
-    const inst_data = self.memory_read(self.PC);
+    const inst_data = self.memory.read(self.PC);
     const inst: Instruction = .decode(inst_data, self.IR);
     self.IR = inst_data;
     self.PC += 1;
@@ -106,8 +104,8 @@ pub fn tick(self: *Processor) !void {
             defer self.SP -= 2;
             const addr = self.operand_read(inst.operand2);
             if (inst.operand1.kind == .None or !self.F().Z) {
-                self.memory_write(self.SP - 1, @truncate(addr >> 8));
-                self.memory_write(self.SP - 2, @truncate(addr));
+                self.memory.write(self.SP - 1, @truncate(addr >> 8));
+                self.memory.write(self.SP - 2, @truncate(addr));
                 self.PC = addr;
             }
         },
@@ -115,8 +113,8 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
             if (inst.operand1.kind == .None or !self.F().Z) {
                 defer self.SP += 2;
-                const lsb = self.memory_read(self.SP + 0);
-                const msb = self.memory_read(self.SP + 1);
+                const lsb = self.memory.read(self.SP + 0);
+                const msb = self.memory.read(self.SP + 1);
                 self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
             }
         },
@@ -171,14 +169,14 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand1.kind == .RP2);
             defer self.SP -= 2;
             const value = self.operand_read(inst.operand1);
-            self.memory_write(self.SP - 1, @truncate(value >> 8));
-            self.memory_write(self.SP - 2, @truncate(value));
+            self.memory.write(self.SP - 1, @truncate(value >> 8));
+            self.memory.write(self.SP - 2, @truncate(value));
         },
         .POP => {
             assert(inst.operand1.kind == .RP2);
             defer self.SP += 2;
-            const lsb = self.memory_read(self.SP + 0);
-            const msb = self.memory_read(self.SP + 1);
+            const lsb = self.memory.read(self.SP + 0);
+            const msb = self.memory.read(self.SP + 1);
             self.operand_write(inst.operand1, (@as(u16, @intCast(msb)) << 8) | lsb);
         },
         .INC => {
@@ -234,30 +232,6 @@ pub fn tick(self: *Processor) !void {
     }
 }
 
-pub inline fn memory_map(self: *Processor, addr: u16) *u8 {
-    return switch (addr) {
-        0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.ROM[addr] else &self.BOOT[addr],
-        0x0100...0x3FFF => &self.ROM[addr],
-        0x4000...0x7FFF => &self.ROM[addr], // TODO: MBC
-        0x8000...0x9FFF => &self.VRAM[addr & 0x1FFF],
-        //0xA000...0xBFFF => // external RAM (cartridge)
-        0xC000...0xDFFF => &self.WRAM[addr & 0x1FFF],
-        0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF], // Echo RAM
-        //0xFE00...0xFE9F => // object attribute memory
-        //0xFEA0...0xFEFF => // "not usable" memory
-        0xFF00...0xFFFF => &self.IOREG[addr & 0xFF], // IO, HRAM, IER
-        else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
-    };
-}
-
-pub fn memory_write(self: *Processor, addr: u16, value: u8) void {
-    self.memory_map(addr).* = value;
-}
-
-pub fn memory_read(self: *Processor, addr: u16) u8 {
-    return self.memory_map(addr).*;
-}
-
 pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
     assert(op.kind.bus_size() > 0);
     assert(op.kind.bus_size() < 3);
@@ -265,30 +239,30 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
-                value = self.memory_read(self.HLr());
+                value = self.memory.read(self.HLr());
             } else {
                 value = self.R[op.value];
             },
             .FF00i_R => {
                 const r: u8 = @truncate(self.operand_read(.kv(.R, op.value)));
                 const addr = @as(u16, 0xFF00) | r;
-                value = self.memory_read(addr);
+                value = self.memory.read(addr);
             },
             .FF00i_IMM8 => {
                 const r: u8 = @truncate(self.operand_read(.k(.IMM8)));
                 const addr = @as(u16, 0xFF00) | r;
-                value = self.memory_read(addr);
+                value = self.memory.read(addr);
             },
             .IMM8 => {
                 defer self.PC += 1;
-                value = self.memory_read(self.PC);
+                value = self.memory.read(self.PC);
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
-                .BCi => value = self.memory_read(self.BCr()),
-                .DEi => value = self.memory_read(self.DEr()),
+                .BCi => value = self.memory.read(self.BCr()),
+                .DEi => value = self.memory.read(self.DEr()),
                 .HLpi, .HLmi => |v| {
                     const hl = self.HLr();
-                    value = self.memory_read(hl);
+                    value = self.memory.read(hl);
                     self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
                 },
             },
@@ -297,8 +271,8 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
         2 => switch (op.kind) {
             .IMM16 => {
                 defer self.PC += 2;
-                value = self.memory_read(self.PC + 1);
-                value = (value << 8) | self.memory_read(self.PC);
+                value = self.memory.read(self.PC + 1);
+                value = (value << 8) | self.memory.read(self.PC);
             },
             .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
                 .BC => value = self.BCr(),
@@ -326,26 +300,26 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
     switch (op.kind.bus_size()) {
         1 => switch (op.kind) {
             .R => if (@as(Instruction.R, @enumFromInt(op.value)) == .HLi) {
-                self.memory_write(self.HLr(), @truncate(value));
+                self.memory.write(self.HLr(), @truncate(value));
             } else {
                 self.R[op.value] = @truncate(value);
             },
             .FF00i_R => {
                 const r: u8 = @truncate(self.operand_read(.kv(.R, op.value)));
                 const addr = @as(u16, 0xFF00) | r;
-                self.memory_write(addr, @truncate(value));
+                self.memory.write(addr, @truncate(value));
             },
             .FF00i_IMM8 => {
                 const r: u8 = @truncate(self.operand_read(.k(.IMM8)));
                 const addr = @as(u16, 0xFF00) | r;
-                self.memory_write(addr, @truncate(value));
+                self.memory.write(addr, @truncate(value));
             },
             .RP3 => switch (@as(Instruction.RP3, @enumFromInt(op.value))) {
-                .BCi => self.memory_write(self.BCr(), @truncate(value)),
-                .DEi => self.memory_write(self.DEr(), @truncate(value)),
+                .BCi => self.memory.write(self.BCr(), @truncate(value)),
+                .DEi => self.memory.write(self.DEr(), @truncate(value)),
                 .HLpi, .HLmi => |v| {
                     const hl = self.HLr();
-                    self.memory_write(hl, @truncate(value));
+                    self.memory.write(hl, @truncate(value));
                     self.HLw(if (v == .HLpi) hl +% 1 else hl -% 1);
                 },
             },

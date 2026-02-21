@@ -13,6 +13,10 @@ const ModuleImport = Module.Import;
 
 const manifest: @import("src/app_manifest.zig") = @import("build.zig.zon");
 
+// NOTE: user must provide their own embedded files; this is only required for
+//  compilation, not runtime. see this source file for details.
+const EMBED_MAP = @import("src/b_embed_map.zig");
+
 // TODO: add tests
 // TODO: add release build
 
@@ -32,8 +36,12 @@ pub fn build(b: *std.Build) void {
     step_ggbx(b, ggbx, &opts);
     step_ggbx_run(b, ggbx);
 
+    step_all_tests(b, &opts);
+
     step_clean(b);
 }
+
+//------------------------------------------------------------------------------
 
 fn bin_ggbx(b: *Build, opts: *const GlobalOptions) *StepCompile {
     const bin = b.addExecutable(.{
@@ -54,27 +62,7 @@ fn bin_ggbx(b: *Build, opts: *const GlobalOptions) *StepCompile {
     //}
 
     // TODO: verify boot rom checksums at compile time
-    // NOTE: user must provide their own boot roms and place them in `.boot`
-    //  see https://gbdev.gg8.se/files/roms/bootroms/
-    // zig fmt: off
-    const assets = [_]struct { []const u8, []const u8 }{
-        .{ "boot-dmg0",          ".boot/dmg0_boot.bin" },
-        //.{ "boot-dmg",           ".boot/dmg_boot.bin" },
-        //.{ "boot-mgb",           ".boot/mgb_boot.bin" },
-        //.{ "boot-cgb0",          ".boot/cgb0_boot.bin" },
-        //.{ "boot-cgb",           ".boot/cgb_boot.bin" },
-        //.{ "boot-cgbE",          ".boot/cgbE_boot.bin" },
-        //.{ "boot-cgb-agb0",      ".boot/cgb_agb0_boot.bin" },
-        //.{ "boot-cgb-agb",       ".boot/cgb_agb_boot.bin" },
-        //.{ "boot-sgb",           ".boot/sgb_boot.bin" },
-        //.{ "boot-sgb2",          ".boot/sgb2_boot.bin" },
-        //.{ "boot-fortune",       ".boot/fortune_boot.bin" },
-        //.{ "boot-gamefighter",   ".boot/gamefighter_boot.bin" },
-        //.{ "boot-kongfeng-gbbc", ".boot/kongfeng_gbbc_boot.bin" },
-        //.{ "boot-maxstation",    ".boot/maxstation_boot.bin" },
-    };
-    // zig fmt: on
-    for (assets) |asset|
+    for (EMBED_MAP.ROM_MAP_BOOT) |asset|
         bin.root_module.addAnonymousImport(asset[0], .{ .root_source_file = b.path(asset[1]) });
 
     return bin;
@@ -104,6 +92,54 @@ fn step_ggbx_run(b: *Build, bin: *StepCompile) void {
     step.dependOn(&command.step);
 }
 
+//------------------------------------------------------------------------------
+// TESTING
+
+const TestDef = struct {
+    name: []const u8,
+    desc: []const u8,
+    entry: []const u8,
+    imports: []const ModuleImport,
+};
+
+fn step_single_test(
+    b: *Build,
+    opts: *const GlobalOptions,
+    testdef: TestDef,
+) void {
+    const step = b.step(testdef.name, testdef.desc);
+
+    const compile = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path(testdef.entry),
+            .imports = testdef.imports,
+            .target = opts.Target,
+            .optimize = opts.Optimize,
+        }),
+    });
+
+    if (opts.NoRun) {
+        step.dependOn(&compile.step);
+    } else {
+        const run = b.addRunArtifact(compile);
+        step.dependOn(&run.step);
+    }
+}
+
+fn step_all_tests(
+    b: *Build,
+    opts: *const GlobalOptions,
+) void {
+    const singlestep_imports = EMBED_MAP.make_embed_modules(b, &EMBED_MAP.TEST_MAP_SINGLESTEP);
+    step_single_test(b, opts, .{
+        .name = "test-singlestep",
+        .desc = "Run SingleStep test suite",
+        .entry = "src/gb_test_singlestep.zig",
+        .imports = singlestep_imports,
+    });
+}
+
+//------------------------------------------------------------------------------
 // CLEANUP / BUILD UTIL
 
 fn step_clean(b: *Build) void {
@@ -130,6 +166,7 @@ const GlobalOptions = struct {
     Target: ResolvedTarget,
     Optimize: OptimizeMode,
     NoBin: bool,
+    NoRun: bool,
     Strip: bool,
 
     pub fn Init(b: *Build) GlobalOptions {
@@ -137,6 +174,7 @@ const GlobalOptions = struct {
             .Target = b.standardTargetOptions(.{}),
             .Optimize = b.standardOptimizeOption(.{}),
             .NoBin = b.option(bool, "no-bin", "skip emitting binary") orelse false,
+            .NoRun = b.option(bool, "no-run", "skip running tests") orelse false,
             .Strip = b.option(bool, "strip", "strip the binary") orelse false,
         };
     }
