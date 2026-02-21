@@ -246,11 +246,11 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-be",    ".testing/singlestep/v1/be.json" }, // CP A, (HL)
     .{ "test-singlestep-bf",    ".testing/singlestep/v1/bf.json" }, // CP A, A
     .{ "test-singlestep-c0",    ".testing/singlestep/v1/c0.json" }, // RET NZ
-    //.{ "test-singlestep-c1",    ".testing/singlestep/v1/c1.json" }, // POP BC
+    .{ "test-singlestep-c1",    ".testing/singlestep/v1/c1.json" }, // POP BC
     .{ "test-singlestep-c2",    ".testing/singlestep/v1/c2.json" }, // JP NZ, u16
     .{ "test-singlestep-c3",    ".testing/singlestep/v1/c3.json" }, // JP u16
     .{ "test-singlestep-c4",    ".testing/singlestep/v1/c4.json" }, // CALL NZ, u16
-    //.{ "test-singlestep-c5",    ".testing/singlestep/v1/c5.json" }, // PUSH BC
+    .{ "test-singlestep-c5",    ".testing/singlestep/v1/c5.json" }, // PUSH BC
     .{ "test-singlestep-c6",    ".testing/singlestep/v1/c6.json" }, // ADD A, u8
     .{ "test-singlestep-c7",    ".testing/singlestep/v1/c7.json" }, // RST 0x00
     .{ "test-singlestep-c8",    ".testing/singlestep/v1/c8.json" }, // RET Z
@@ -261,10 +261,10 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     //.{ "test-singlestep-ce",    ".testing/singlestep/v1/ce.json" }, // ADC A, u8
     .{ "test-singlestep-cf",    ".testing/singlestep/v1/cf.json" }, // RST 0x08
     .{ "test-singlestep-d0",    ".testing/singlestep/v1/d0.json" }, // RET NC
-    //.{ "test-singlestep-d1",    ".testing/singlestep/v1/d1.json" }, // POP DE
+    .{ "test-singlestep-d1",    ".testing/singlestep/v1/d1.json" }, // POP DE
     .{ "test-singlestep-d2",    ".testing/singlestep/v1/d2.json" }, // JP NC, u16
     .{ "test-singlestep-d4",    ".testing/singlestep/v1/d4.json" }, // CALL NC, u16
-    //.{ "test-singlestep-d5",    ".testing/singlestep/v1/d5.json" }, // PUSH DE
+    .{ "test-singlestep-d5",    ".testing/singlestep/v1/d5.json" }, // PUSH DE
     .{ "test-singlestep-d6",    ".testing/singlestep/v1/d6.json" }, // SUB A, u8
     .{ "test-singlestep-d7",    ".testing/singlestep/v1/d7.json" }, // RST 0x10
     .{ "test-singlestep-d8",    ".testing/singlestep/v1/d8.json" }, // RET C
@@ -274,9 +274,9 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     //.{ "test-singlestep-de",    ".testing/singlestep/v1/de.json" }, // SBC A, u8
     .{ "test-singlestep-df",    ".testing/singlestep/v1/df.json" }, // RST 0x18
     //.{ "test-singlestep-e0",    ".testing/singlestep/v1/e0.json" },
-    //.{ "test-singlestep-e1",    ".testing/singlestep/v1/e1.json" }, // POP HL
+    .{ "test-singlestep-e1",    ".testing/singlestep/v1/e1.json" }, // POP HL
     //.{ "test-singlestep-e2",    ".testing/singlestep/v1/e2.json" },
-    //.{ "test-singlestep-e5",    ".testing/singlestep/v1/e5.json" }, // PUSH HL
+    .{ "test-singlestep-e5",    ".testing/singlestep/v1/e5.json" }, // PUSH HL
     .{ "test-singlestep-e6",    ".testing/singlestep/v1/e6.json" }, // AND A, u8
     .{ "test-singlestep-e7",    ".testing/singlestep/v1/e7.json" }, // RST 0x20
     //.{ "test-singlestep-e8",    ".testing/singlestep/v1/e8.json" },
@@ -285,10 +285,10 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-ee",    ".testing/singlestep/v1/ee.json" }, // XOR A, u8
     .{ "test-singlestep-ef",    ".testing/singlestep/v1/ef.json" }, // RST 0x28
     //.{ "test-singlestep-f0",    ".testing/singlestep/v1/f0.json" },
-    //.{ "test-singlestep-f1",    ".testing/singlestep/v1/f1.json" }, // POP AF
+    .{ "test-singlestep-f1",    ".testing/singlestep/v1/f1.json" }, // POP AF
     //.{ "test-singlestep-f2",    ".testing/singlestep/v1/f2.json" },
     //.{ "test-singlestep-f3",    ".testing/singlestep/v1/f3.json" },
-    //.{ "test-singlestep-f5",    ".testing/singlestep/v1/f5.json" }, // PUSH AF
+    .{ "test-singlestep-f5",    ".testing/singlestep/v1/f5.json" }, // PUSH AF
     .{ "test-singlestep-f6",    ".testing/singlestep/v1/f6.json" }, // OR A, u8
     .{ "test-singlestep-f7",    ".testing/singlestep/v1/f7.json" }, // RST 0x30
     //.{ "test-singlestep-f8",    ".testing/singlestep/v1/f8.json" },

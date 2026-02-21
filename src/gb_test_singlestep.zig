@@ -32,7 +32,7 @@ fn run_single_test(alloc: Allocator, file: []const u8) !bool {
             std.log.err(" ", .{});
             std.log.err("FAILED {s}", .{t.name});
             std.log.err("initial:  {f}", .{t.initial});
-            std.log.err("CPU", .{});
+            std.log.err("CPU ({d} ticks)", .{t.cycles.len});
             std.log.err("  result:   {f}", .{cpu});
             std.log.err("  expected: {f}", .{t.final});
             std.log.err("RAM", .{});

@@ -384,22 +384,27 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
         },
         2 => switch (op.kind) {
             .IMM16 => {
-                //self.mcycle_queue += 2;
                 const lsb = self.read_pc();
                 const msb = self.read_pc();
                 value = (@as(u16, msb) << 8) | lsb;
             },
-            .RP1 => switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
-                .BC => value = self.BCr(),
-                .DE => value = self.DEr(),
-                .HL => value = self.HLr(),
-                .SP => value = self.SP,
+            .RP1 => {
+                self.mcycle_queue += 1;
+                switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                    .BC => value = self.BCr(),
+                    .DE => value = self.DEr(),
+                    .HL => value = self.HLr(),
+                    .SP => value = self.SP,
+                }
             },
-            .RP2 => switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
-                .BC => value = self.BCr(),
-                .DE => value = self.DEr(),
-                .HL => value = self.HLr(),
-                .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
+            .RP2 => {
+                self.mcycle_queue += 1;
+                switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
+                    .BC => value = self.BCr(),
+                    .DE => value = self.DEr(),
+                    .HL => value = self.HLr(),
+                    .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
+                }
             },
             .IMM16i, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
             else => unreachable,
@@ -460,7 +465,7 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
                     .HL => self.HLw(value),
                     .AF => {
                         self.R[7] = @truncate(value >> 8); // A
-                        self.R[6] = @truncate(value); // F
+                        self.R[6] = @truncate(value & 0xF0); // F
                     },
                 }
             },
