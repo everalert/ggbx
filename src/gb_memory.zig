@@ -60,7 +60,7 @@ pub const StandardMemory = struct {
             0x0100...0x3FFF => &self.ROM[addr],
             0x4000...0x7FFF => &self.ROM[addr], // TODO: MBC
             // VRAM
-            0x8000...0x9FFF => &self.PPU.ram[addr & 0x1FFF],
+            0x8000...0x9FFF => &self.PPU.vram[addr & 0x1FFF], // TODO: use PPU-based accessor
             // External RAM
             //0xA000...0xBFFF => // external RAM (cartridge)
             // Work RAM
@@ -68,7 +68,7 @@ pub const StandardMemory = struct {
             // Echo RAM
             0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF], // Echo RAM
             // object attribute memory
-            //0xFE00...0xFE9F =>
+            0xFE00...0xFE9F => &self.PPU.oam[addr - 0xFE00], // TODO: use PPU-based accessor
             // "not usable" memory
             //0xFEA0...0xFEFF =>
             // IO, HRAM, IER

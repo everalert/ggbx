@@ -10,7 +10,8 @@ const panic = std.debug.panic;
 const assert = std.debug.assert;
 
 vtbl: *const VTable,
-ram: []u8,
+vram: []u8,
+oam: []u8,
 state: State,
 hclock: u16, // scanline t-cycles
 
@@ -27,11 +28,14 @@ BGP: u8,
 OBP0: u8,
 OBP1: u8,
 
-pub fn init(ram: []u8, vtbl: *const VTable) PPU {
-    assert(ram.len == 0x2000);
-    @memset(ram, 0);
+pub fn init(vram: []u8, oam: []u8, vtbl: *const VTable) PPU {
+    assert(vram.len == 0x2000);
+    assert(oam.len == 0xA0);
+    //@memset(vram, 0);
+    //@memset(oam, 0);
     return std.mem.zeroInit(PPU, .{
-        .ram = ram,
+        .vram = vram,
+        .oam = oam,
         .vtbl = vtbl,
         .state = .OAMSearch, // FIXME: confirm this is starting state
     });
@@ -90,4 +94,5 @@ pub const VTable = struct {
 
 // TODO: make it functionally inert, not just a memory filler
 var NullVRAM = std.mem.zeroes([0x2000]u8);
-pub var NullPPU: PPU = .init(&NullVRAM, &VTable.NullVtbl);
+var NullOAM = std.mem.zeroes([0xA0]u8);
+pub var NullPPU: PPU = .init(&NullVRAM, &NullOAM, &VTable.NullVtbl);
