@@ -84,11 +84,12 @@ inline fn F(self: *Processor) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
+// t-cycle tick
 pub fn tick(self: *Processor) !void {
     defer self.ppu.tick();
-    self.ClockCycle += 4;
-    self.mcycle_queue -|= 1;
-    if (self.mcycle_queue > 0) return;
+    self.ClockCycle += 1;
+    if (self.ClockCycle % 4 == 0) self.mcycle_queue -|= 1;
+    if (self.ClockCycle % 4 != 0 or self.mcycle_queue > 0) return;
 
     const inst_data = self.read_pc();
     const inst: Instruction = .decode(inst_data, self.IR);

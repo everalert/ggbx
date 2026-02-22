@@ -25,8 +25,12 @@ fn run_single_test(alloc: Allocator, file: []const u8) !bool {
 
         t.initial.setup(&cpu);
 
-        // TODO: check state each m-cycle
-        for (t.cycles) |_| try cpu.tick();
+        for (t.cycles) |_| {
+            try cpu.tick(); // t-cycle tick
+            try cpu.tick();
+            try cpu.tick();
+            try cpu.tick();
+        }
 
         if (!t.final.check(&cpu)) {
             std.log.err(" ", .{});

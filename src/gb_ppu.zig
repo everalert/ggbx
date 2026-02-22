@@ -41,10 +41,9 @@ pub fn init(vram: []u8, oam: []u8, vtbl: *const VTable) PPU {
     });
 }
 
-// one per m-cycle for now
+// t-cycle tick
 pub fn tick(self: *PPU) void {
-    self.hclock = (self.hclock + 4) % 456;
-    if (self.hclock % 2 != 0) return; // 2MHz
+    self.hclock = (self.hclock + 1) % 456;
 
     if (self.hclock == 0)
         self.LY = (self.LY + 1) % 154;
@@ -55,7 +54,13 @@ pub fn tick(self: *PPU) void {
             break :st .OAMSearch;
         },
         .PixelTransfer => {
-            if (self.hclock == 252) continue :st .HBlank;
+            if (self.LX % 160 == 0) {
+                //assert(self.hclock >= 252);
+                //assert(self.hclock < 370);
+                self.LX = 0;
+                continue :st .HBlank;
+            }
+            self.LX += 1;
             break :st .PixelTransfer;
         },
         .HBlank => {
