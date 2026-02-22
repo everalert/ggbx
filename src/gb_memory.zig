@@ -7,6 +7,8 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
+const PPU = @import("gb_ppu.zig");
+
 vtbl: *const VTable,
 
 pub inline fn read(self: *Memory, addr: u16) u8 {
@@ -25,7 +27,7 @@ pub const VTable = struct {
 pub const StandardMemory = struct {
     ROM: []u8,
     WRAM: []u8,
-    VRAM: []u8,
+    PPU: *PPU,
     BOOT: [0x100]u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
     memory: Memory,
@@ -35,36 +37,55 @@ pub const StandardMemory = struct {
         .write = StandardMemory.write,
     };
 
-    pub fn init(rom: []u8, wram: []u8, vram: []u8, bootrom: []const u8) StandardMemory {
+    pub fn init(rom: []u8, wram: []u8, ppu: *PPU, bootrom: []const u8) StandardMemory {
         assert(rom.len == 0x4000);
         assert(wram.len == 0x2000);
-        assert(vram.len == 0x2000);
         assert(bootrom.len == 0x100);
         var m = std.mem.zeroInit(StandardMemory, .{
             .ROM = rom,
             .WRAM = wram,
-            .VRAM = vram,
+            .PPU = ppu,
             .memory = .{ .vtbl = &vtbl },
         });
         @memcpy(&m.BOOT, bootrom);
         @memset(m.ROM, 0);
         @memset(m.WRAM, 0);
-        @memset(m.VRAM, 0);
         return m;
     }
 
     inline fn map(self: *StandardMemory, addr: u16) *u8 {
         return switch (addr) {
+            // ROM/BOOT
             0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.ROM[addr] else &self.BOOT[addr],
             0x0100...0x3FFF => &self.ROM[addr],
             0x4000...0x7FFF => &self.ROM[addr], // TODO: MBC
-            0x8000...0x9FFF => &self.VRAM[addr & 0x1FFF],
+            // VRAM
+            0x8000...0x9FFF => &self.PPU.ram[addr & 0x1FFF],
+            // External RAM
             //0xA000...0xBFFF => // external RAM (cartridge)
+            // Work RAM
             0xC000...0xDFFF => &self.WRAM[addr & 0x1FFF],
+            // Echo RAM
             0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF], // Echo RAM
-            //0xFE00...0xFE9F => // object attribute memory
-            //0xFEA0...0xFEFF => // "not usable" memory
-            0xFF00...0xFFFF => &self.IOREG[addr & 0xFF], // IO, HRAM, IER
+            // object attribute memory
+            //0xFE00...0xFE9F =>
+            // "not usable" memory
+            //0xFEA0...0xFEFF =>
+            // IO, HRAM, IER
+            0xFF00...0xFF3F => &self.IOREG[addr & 0xFF],
+            0xFF40 => &self.PPU.LCDC,
+            0xFF41 => &self.PPU.STAT,
+            0xFF42 => &self.PPU.SCY,
+            0xFF43 => &self.PPU.SCX,
+            0xFF44 => &self.PPU.LY,
+            0xFF45 => &self.PPU.LYC,
+            0xFF46 => &self.IOREG[addr & 0xFF], // TODO: OAM DMA
+            0xFF47 => &self.PPU.BGP,
+            0xFF48 => &self.PPU.OBP0,
+            0xFF49 => &self.PPU.OBP1,
+            0xFF4A => &self.PPU.WY,
+            0xFF4B => &self.PPU.WX,
+            0xFF4C...0xFFFF => &self.IOREG[addr & 0xFF],
             else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
         };
     }

@@ -3,6 +3,7 @@ const Allocator = std.mem.Allocator;
 
 const Processor = @import("gb_processor.zig");
 const Memory = @import("gb_memory.zig");
+const PPU = @import("gb_ppu.zig");
 
 const map = @import("b_embed_map.zig").TEST_MAP_SINGLESTEP;
 const TESTFILES: [map.len][]const u8 = blk: {
@@ -16,17 +17,16 @@ var RAM: [0x10000]u8 = undefined;
 fn run_single_test(alloc: Allocator, file: []const u8) !bool {
     const parsed = try std.json.parseFromSlice([]const TestFormat, alloc, file, .{});
     defer parsed.deinit();
+    var mem: Memory.FlatMemory = .init(&RAM);
 
     const testcases: []const TestFormat = parsed.value;
     for (testcases) |t| {
-        var mem: Memory.FlatMemory = .init(&RAM);
-        var cpu: Processor = .init(&mem.memory);
+        var cpu: Processor = .init(&mem.memory, &PPU.NullPPU);
 
         t.initial.setup(&cpu);
-        for (t.cycles) |_| {
-            // TODO: check state each m-cycle
-            try cpu.tick();
-        }
+
+        // TODO: check state each m-cycle
+        for (t.cycles) |_| try cpu.tick();
 
         if (!t.final.check(&cpu)) {
             std.log.err(" ", .{});
@@ -38,10 +38,7 @@ fn run_single_test(alloc: Allocator, file: []const u8) !bool {
             std.log.err("RAM", .{});
             for (t.final.ram) |ram| {
                 const addr: u16 = @truncate(ram[0]);
-                std.log.err(
-                    "  {X:0>4}  res:{X:0>2}  exp:{X:0>2}",
-                    .{ addr, cpu.memory.read(addr), ram[1] },
-                );
+                std.log.err("  {X:0>4}  res:{X:0>2}  exp:{X:0>2}", .{ addr, cpu.memory.read(addr), ram[1] });
             }
             return false;
         }

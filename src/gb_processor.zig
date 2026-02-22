@@ -6,8 +6,10 @@ const panic = std.debug.panic;
 
 const Instruction = @import("gb_instruction.zig");
 const Memory = @import("gb_memory.zig");
+const PPU = @import("gb_ppu.zig");
 
 memory: *Memory,
+ppu: *PPU,
 mcycle_queue: usize, // FIXME: remove this, do timing entirely through bus emu
 
 // register file
@@ -20,8 +22,8 @@ SP: u16,
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
 
-pub fn init(memory: *Memory) Processor {
-    return std.mem.zeroInit(Processor, .{ .memory = memory });
+pub fn init(memory: *Memory, ppu: *PPU) Processor {
+    return std.mem.zeroInit(Processor, .{ .memory = memory, .ppu = ppu });
 }
 
 // TODO: verify bit order is correct
@@ -82,47 +84,10 @@ inline fn F(self: *Processor) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
-pub inline fn inc_mcycle_n(self: *Processor, comptime n: usize) void {
-    inline for (0..n) |_| self.inc_mcycle();
-}
-
-pub fn inc_mcycle(self: *Processor) void {
-    self.mcycle_queue -|= 1;
-    self.ClockCycle += 4;
-
-    if (self.ClockCycle % 456 == 0) { // LY
-        //std.log.debug("LY :: T{d:0>8} LY{d}", .{ self.ClockCycle, self.memory_map(0xFF44).* });
-        self.memory.write(0xFF44, @truncate((self.ClockCycle / 456) % 154));
-    }
-}
-
-pub inline fn read_pc(self: *Processor) u8 {
-    defer self.PC +%= 1;
-    return self.read_mem(self.PC);
-}
-
-pub inline fn read_sp(self: *Processor) u8 {
-    defer self.SP +%= 1;
-    return self.read_mem(self.SP);
-}
-
-pub inline fn write_sp(self: *Processor, value: u8) void {
-    self.SP -%= 1;
-    return self.write_mem(self.SP, value);
-}
-
-pub inline fn write_mem(self: *Processor, addr: u16, value: u8) void {
-    self.mcycle_queue += 1;
-    return self.memory.write(addr, value);
-}
-
-pub inline fn read_mem(self: *Processor, addr: u16) u8 {
-    self.mcycle_queue += 1;
-    return self.memory.read(addr);
-}
-
 pub fn tick(self: *Processor) !void {
-    self.inc_mcycle();
+    defer self.ppu.tick();
+    self.ClockCycle += 4;
+    self.mcycle_queue -|= 1;
     if (self.mcycle_queue > 0) return;
 
     const inst_data = self.read_pc();
@@ -503,6 +468,31 @@ pub fn tick(self: *Processor) !void {
         .NOIMPL => panic("instruction not implemented\n{f}\n{f}\n", .{ inst, self }),
         else => continue :op .NOIMPL,
     }
+}
+
+pub inline fn read_pc(self: *Processor) u8 {
+    defer self.PC +%= 1;
+    return self.read_mem(self.PC);
+}
+
+pub inline fn read_sp(self: *Processor) u8 {
+    defer self.SP +%= 1;
+    return self.read_mem(self.SP);
+}
+
+pub inline fn write_sp(self: *Processor, value: u8) void {
+    self.SP -%= 1;
+    return self.write_mem(self.SP, value);
+}
+
+pub inline fn write_mem(self: *Processor, addr: u16, value: u8) void {
+    self.mcycle_queue += 1;
+    return self.memory.write(addr, value);
+}
+
+pub inline fn read_mem(self: *Processor, addr: u16) u8 {
+    self.mcycle_queue += 1;
+    return self.memory.read(addr);
 }
 
 pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
