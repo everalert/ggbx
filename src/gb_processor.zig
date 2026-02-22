@@ -321,6 +321,71 @@ pub fn tick(self: *Processor) !void {
                 flags.H = (value & 0x0F) == 0xF;
             }
         },
+        .RLCA => {
+            self.R[7] = (self.R[7] << 1) | (self.R[7] >> 7);
+            const flags = self.F();
+            flags.Z = false;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (self.R[7] & 0x01) > 0;
+        },
+        .RRCA => {
+            self.R[7] = (self.R[7] >> 1) | (self.R[7] << 7);
+            const flags = self.F();
+            flags.Z = false;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (self.R[7] & 0x80) > 0;
+        },
+        .RLA => {
+            const flags = self.F();
+            const new_carry = (self.R[7] & 0x80) > 0;
+            self.R[7] = (self.R[7] << 1) | @as(u8, @intFromBool(flags.C));
+            flags.Z = false;
+            flags.N = false;
+            flags.H = false;
+            flags.C = new_carry;
+        },
+        .RRA => {
+            const flags = self.F();
+            const new_carry = (self.R[7] & 0x01) > 0;
+            self.R[7] = (self.R[7] >> 1) | (@as(u8, @intFromBool(flags.C)) << 7);
+            flags.Z = false;
+            flags.N = false;
+            flags.H = false;
+            flags.C = new_carry;
+        },
+        .DAA => {
+            const flags = self.F();
+            if (flags.N) {
+                if (flags.C) self.R[7] -%= 0x60;
+                if (flags.H) self.R[7] -%= 0x06;
+            } else {
+                flags.C |= (self.R[7] & 0xFF) > 0x99;
+                if (flags.C) self.R[7] +%= 0x60;
+                if (flags.H or (self.R[7] & 0x0F) > 0x09) self.R[7] +%= 0x06;
+            }
+            flags.Z = self.R[7] == 0;
+            flags.H = false;
+        },
+        .CPL => {
+            self.R[7] = ~self.R[7];
+            const flags = self.F();
+            flags.N = true;
+            flags.H = true;
+        },
+        .SCF => {
+            const flags = self.F();
+            flags.N = false;
+            flags.H = false;
+            flags.C = true;
+        },
+        .CCF => {
+            const flags = self.F();
+            flags.N = false;
+            flags.H = false;
+            flags.C = !flags.C;
+        },
         .BIT => {
             assert(inst.operand1.kind == .Value);
             assert(inst.operand2.kind == .R);

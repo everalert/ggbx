@@ -60,31 +60,31 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-04",    ".testing/singlestep/v1/04.json" }, // INC B
     .{ "test-singlestep-05",    ".testing/singlestep/v1/05.json" }, // DEC B
     .{ "test-singlestep-06",    ".testing/singlestep/v1/06.json" }, // LD B, u8
-    //.{ "test-singlestep-07",    ".testing/singlestep/v1/07.json" },
+    .{ "test-singlestep-07",    ".testing/singlestep/v1/07.json" }, // RLCA
     .{ "test-singlestep-08",    ".testing/singlestep/v1/08.json" }, // LD (u16), SP
-    //.{ "test-singlestep-09",    ".testing/singlestep/v1/09.json" },
+    //.{ "test-singlestep-09",    ".testing/singlestep/v1/09.json" }, // ADD HL, BC
     .{ "test-singlestep-0a",    ".testing/singlestep/v1/0a.json" }, // LD A, (BC)
     .{ "test-singlestep-0b",    ".testing/singlestep/v1/0b.json" }, // DEC BC
     .{ "test-singlestep-0c",    ".testing/singlestep/v1/0c.json" }, // INC C
     .{ "test-singlestep-0d",    ".testing/singlestep/v1/0d.json" }, // DEC C
     .{ "test-singlestep-0e",    ".testing/singlestep/v1/0e.json" }, // LD C, u8
-    //.{ "test-singlestep-0f",    ".testing/singlestep/v1/0f.json" },
-    //.{ "test-singlestep-10",    ".testing/singlestep/v1/10.json" },
+    .{ "test-singlestep-0f",    ".testing/singlestep/v1/0f.json" }, // RRCA
+    //.{ "test-singlestep-10",    ".testing/singlestep/v1/10.json" }, // STOP
     .{ "test-singlestep-11",    ".testing/singlestep/v1/11.json" }, // LD DE, u16
     .{ "test-singlestep-12",    ".testing/singlestep/v1/12.json" }, // LD (DE), A
     .{ "test-singlestep-13",    ".testing/singlestep/v1/13.json" }, // INC DE
     .{ "test-singlestep-14",    ".testing/singlestep/v1/14.json" }, // INC D
     .{ "test-singlestep-15",    ".testing/singlestep/v1/15.json" }, // DEC D
     .{ "test-singlestep-16",    ".testing/singlestep/v1/16.json" }, // LD D, u8
-    //.{ "test-singlestep-17",    ".testing/singlestep/v1/17.json" },
+    .{ "test-singlestep-17",    ".testing/singlestep/v1/17.json" }, // RLA
     .{ "test-singlestep-18",    ".testing/singlestep/v1/18.json" }, // JR i8
-    //.{ "test-singlestep-19",    ".testing/singlestep/v1/19.json" },
+    //.{ "test-singlestep-19",    ".testing/singlestep/v1/19.json" }, // ADD HL, DE
     .{ "test-singlestep-1a",    ".testing/singlestep/v1/1a.json" }, // LD A, (DE)
     .{ "test-singlestep-1b",    ".testing/singlestep/v1/1b.json" }, // DEC DE
     .{ "test-singlestep-1c",    ".testing/singlestep/v1/1c.json" }, // INC E
     .{ "test-singlestep-1d",    ".testing/singlestep/v1/1d.json" }, // DEC E
     .{ "test-singlestep-1e",    ".testing/singlestep/v1/1e.json" }, // LD E, u8
-    //.{ "test-singlestep-1f",    ".testing/singlestep/v1/1f.json" },
+    .{ "test-singlestep-1f",    ".testing/singlestep/v1/1f.json" }, // RRA
     .{ "test-singlestep-20",    ".testing/singlestep/v1/20.json" }, // JR NZ, i8
     .{ "test-singlestep-21",    ".testing/singlestep/v1/21.json" }, // LD HL, u16
     .{ "test-singlestep-22",    ".testing/singlestep/v1/22.json" }, // LD (HL+), A
@@ -92,15 +92,15 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-24",    ".testing/singlestep/v1/24.json" }, // INC H
     .{ "test-singlestep-25",    ".testing/singlestep/v1/25.json" }, // DEC H
     .{ "test-singlestep-26",    ".testing/singlestep/v1/26.json" }, // LD H, u8
-    //.{ "test-singlestep-27",    ".testing/singlestep/v1/27.json" },
+    .{ "test-singlestep-27",    ".testing/singlestep/v1/27.json" }, // DAA
     .{ "test-singlestep-28",    ".testing/singlestep/v1/28.json" }, // JR Z, i8
-    //.{ "test-singlestep-29",    ".testing/singlestep/v1/29.json" },
+    //.{ "test-singlestep-29",    ".testing/singlestep/v1/29.json" }, // ADD HL, HL
     .{ "test-singlestep-2a",    ".testing/singlestep/v1/2a.json" }, // LD A, (HL+)
     .{ "test-singlestep-2b",    ".testing/singlestep/v1/2b.json" }, // DEC HL
     .{ "test-singlestep-2c",    ".testing/singlestep/v1/2c.json" }, // INC L
     .{ "test-singlestep-2d",    ".testing/singlestep/v1/2d.json" }, // DEC L
     .{ "test-singlestep-2e",    ".testing/singlestep/v1/2e.json" }, // LD L, u8
-    //.{ "test-singlestep-2f",    ".testing/singlestep/v1/2f.json" },
+    .{ "test-singlestep-2f",    ".testing/singlestep/v1/2f.json" }, // CPL
     .{ "test-singlestep-30",    ".testing/singlestep/v1/30.json" }, // JR NC, i8
     .{ "test-singlestep-31",    ".testing/singlestep/v1/31.json" }, // LD SP, u16
     .{ "test-singlestep-32",    ".testing/singlestep/v1/32.json" }, // LD (HL-), A
@@ -108,15 +108,15 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-34",    ".testing/singlestep/v1/34.json" }, // INC (HL)
     .{ "test-singlestep-35",    ".testing/singlestep/v1/35.json" }, // DEC (HL)
     .{ "test-singlestep-36",    ".testing/singlestep/v1/36.json" }, // LD (HL), u8
-    //.{ "test-singlestep-37",    ".testing/singlestep/v1/37.json" },
+    .{ "test-singlestep-37",    ".testing/singlestep/v1/37.json" }, // SCF
     .{ "test-singlestep-38",    ".testing/singlestep/v1/38.json" }, // JR C, i8
-    //.{ "test-singlestep-39",    ".testing/singlestep/v1/39.json" },
+    //.{ "test-singlestep-39",    ".testing/singlestep/v1/39.json" }, // ADD HL, SP
     .{ "test-singlestep-3a",    ".testing/singlestep/v1/3a.json" }, // LD A, (HL-)
     .{ "test-singlestep-3b",    ".testing/singlestep/v1/3b.json" }, // DEC SP
     .{ "test-singlestep-3c",    ".testing/singlestep/v1/3c.json" }, // INC A
     .{ "test-singlestep-3d",    ".testing/singlestep/v1/3d.json" }, // DEC A
     .{ "test-singlestep-3e",    ".testing/singlestep/v1/3e.json" }, // LD A, u8
-    //.{ "test-singlestep-3f",    ".testing/singlestep/v1/3f.json" },
+    .{ "test-singlestep-3f",    ".testing/singlestep/v1/3f.json" }, // CCF
     .{ "test-singlestep-40",    ".testing/singlestep/v1/40.json" }, // LD block
     .{ "test-singlestep-41",    ".testing/singlestep/v1/41.json" },
     .{ "test-singlestep-42",    ".testing/singlestep/v1/42.json" },
@@ -180,7 +180,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-7c",    ".testing/singlestep/v1/7c.json" },
     .{ "test-singlestep-7d",    ".testing/singlestep/v1/7d.json" },
     .{ "test-singlestep-7e",    ".testing/singlestep/v1/7e.json" },
-    .{ "test-singlestep-7f",    ".testing/singlestep/v1/7f.json" },
+    .{ "test-singlestep-7f",    ".testing/singlestep/v1/7f.json" }, // LD block end
     .{ "test-singlestep-80",    ".testing/singlestep/v1/80.json" }, // ADD A, B
     .{ "test-singlestep-81",    ".testing/singlestep/v1/81.json" }, // ADD A, C
     .{ "test-singlestep-82",    ".testing/singlestep/v1/82.json" }, // ADD A, D
@@ -268,7 +268,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-d6",    ".testing/singlestep/v1/d6.json" }, // SUB A, u8
     .{ "test-singlestep-d7",    ".testing/singlestep/v1/d7.json" }, // RST 0x10
     .{ "test-singlestep-d8",    ".testing/singlestep/v1/d8.json" }, // RET C
-    //.{ "test-singlestep-d9",    ".testing/singlestep/v1/d9.json" },
+    //.{ "test-singlestep-d9",    ".testing/singlestep/v1/d9.json" }, // RETI
     .{ "test-singlestep-da",    ".testing/singlestep/v1/da.json" }, // JP C, u16
     .{ "test-singlestep-dc",    ".testing/singlestep/v1/dc.json" }, // CALL C, u16
     //.{ "test-singlestep-de",    ".testing/singlestep/v1/de.json" }, // SBC A, u8
@@ -279,7 +279,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-e5",    ".testing/singlestep/v1/e5.json" }, // PUSH HL
     .{ "test-singlestep-e6",    ".testing/singlestep/v1/e6.json" }, // AND A, u8
     .{ "test-singlestep-e7",    ".testing/singlestep/v1/e7.json" }, // RST 0x20
-    //.{ "test-singlestep-e8",    ".testing/singlestep/v1/e8.json" },
+    //.{ "test-singlestep-e8",    ".testing/singlestep/v1/e8.json" }, // ADD SP, i8
     .{ "test-singlestep-e9",    ".testing/singlestep/v1/e9.json" }, // JP HL
     .{ "test-singlestep-ea",    ".testing/singlestep/v1/ea.json" }, // LD (u16), A
     .{ "test-singlestep-ee",    ".testing/singlestep/v1/ee.json" }, // XOR A, u8
@@ -287,80 +287,80 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-f0",    ".testing/singlestep/v1/f0.json" }, // LD A, (0xFF00+u8)
     .{ "test-singlestep-f1",    ".testing/singlestep/v1/f1.json" }, // POP AF
     .{ "test-singlestep-f2",    ".testing/singlestep/v1/f2.json" }, // LD A, (0xFF00+C)
-    //.{ "test-singlestep-f3",    ".testing/singlestep/v1/f3.json" },
+    //.{ "test-singlestep-f3",    ".testing/singlestep/v1/f3.json" }, // DI
     .{ "test-singlestep-f5",    ".testing/singlestep/v1/f5.json" }, // PUSH AF
     .{ "test-singlestep-f6",    ".testing/singlestep/v1/f6.json" }, // OR A, u8
     .{ "test-singlestep-f7",    ".testing/singlestep/v1/f7.json" }, // RST 0x30
     //.{ "test-singlestep-f8",    ".testing/singlestep/v1/f8.json" }, // LD HL, SP+i8
     .{ "test-singlestep-f9",    ".testing/singlestep/v1/f9.json" }, // LD SP, HL
     .{ "test-singlestep-fa",    ".testing/singlestep/v1/fa.json" }, // LD A, (u16)
-    //.{ "test-singlestep-fb",    ".testing/singlestep/v1/fb.json" },
+    //.{ "test-singlestep-fb",    ".testing/singlestep/v1/fb.json" }, // EI
     .{ "test-singlestep-fe",    ".testing/singlestep/v1/fe.json" }, // CP A, u8
     .{ "test-singlestep-ff",    ".testing/singlestep/v1/ff.json" }, // RST 0x38
-    //.{ "test-singlestep-cb-00", ".testing/singlestep/v1/cb 00.json" },
-    //.{ "test-singlestep-cb-01", ".testing/singlestep/v1/cb 01.json" },
-    //.{ "test-singlestep-cb-02", ".testing/singlestep/v1/cb 02.json" },
-    //.{ "test-singlestep-cb-03", ".testing/singlestep/v1/cb 03.json" },
-    //.{ "test-singlestep-cb-04", ".testing/singlestep/v1/cb 04.json" },
-    //.{ "test-singlestep-cb-05", ".testing/singlestep/v1/cb 05.json" },
-    //.{ "test-singlestep-cb-06", ".testing/singlestep/v1/cb 06.json" },
-    //.{ "test-singlestep-cb-07", ".testing/singlestep/v1/cb 07.json" },
-    //.{ "test-singlestep-cb-08", ".testing/singlestep/v1/cb 08.json" },
-    //.{ "test-singlestep-cb-09", ".testing/singlestep/v1/cb 09.json" },
-    //.{ "test-singlestep-cb-0a", ".testing/singlestep/v1/cb 0a.json" },
-    //.{ "test-singlestep-cb-0b", ".testing/singlestep/v1/cb 0b.json" },
-    //.{ "test-singlestep-cb-0c", ".testing/singlestep/v1/cb 0c.json" },
-    //.{ "test-singlestep-cb-0d", ".testing/singlestep/v1/cb 0d.json" },
-    //.{ "test-singlestep-cb-0e", ".testing/singlestep/v1/cb 0e.json" },
-    //.{ "test-singlestep-cb-0f", ".testing/singlestep/v1/cb 0f.json" },
-    //.{ "test-singlestep-cb-10", ".testing/singlestep/v1/cb 10.json" },
-    //.{ "test-singlestep-cb-11", ".testing/singlestep/v1/cb 11.json" },
-    //.{ "test-singlestep-cb-12", ".testing/singlestep/v1/cb 12.json" },
-    //.{ "test-singlestep-cb-13", ".testing/singlestep/v1/cb 13.json" },
-    //.{ "test-singlestep-cb-14", ".testing/singlestep/v1/cb 14.json" },
-    //.{ "test-singlestep-cb-15", ".testing/singlestep/v1/cb 15.json" },
-    //.{ "test-singlestep-cb-16", ".testing/singlestep/v1/cb 16.json" },
-    //.{ "test-singlestep-cb-17", ".testing/singlestep/v1/cb 17.json" },
-    //.{ "test-singlestep-cb-18", ".testing/singlestep/v1/cb 18.json" },
-    //.{ "test-singlestep-cb-19", ".testing/singlestep/v1/cb 19.json" },
-    //.{ "test-singlestep-cb-1a", ".testing/singlestep/v1/cb 1a.json" },
-    //.{ "test-singlestep-cb-1b", ".testing/singlestep/v1/cb 1b.json" },
-    //.{ "test-singlestep-cb-1c", ".testing/singlestep/v1/cb 1c.json" },
-    //.{ "test-singlestep-cb-1d", ".testing/singlestep/v1/cb 1d.json" },
-    //.{ "test-singlestep-cb-1e", ".testing/singlestep/v1/cb 1e.json" },
-    //.{ "test-singlestep-cb-1f", ".testing/singlestep/v1/cb 1f.json" },
-    //.{ "test-singlestep-cb-20", ".testing/singlestep/v1/cb 20.json" },
-    //.{ "test-singlestep-cb-21", ".testing/singlestep/v1/cb 21.json" },
-    //.{ "test-singlestep-cb-22", ".testing/singlestep/v1/cb 22.json" },
-    //.{ "test-singlestep-cb-23", ".testing/singlestep/v1/cb 23.json" },
-    //.{ "test-singlestep-cb-24", ".testing/singlestep/v1/cb 24.json" },
-    //.{ "test-singlestep-cb-25", ".testing/singlestep/v1/cb 25.json" },
-    //.{ "test-singlestep-cb-26", ".testing/singlestep/v1/cb 26.json" },
-    //.{ "test-singlestep-cb-27", ".testing/singlestep/v1/cb 27.json" },
-    //.{ "test-singlestep-cb-28", ".testing/singlestep/v1/cb 28.json" },
-    //.{ "test-singlestep-cb-29", ".testing/singlestep/v1/cb 29.json" },
-    //.{ "test-singlestep-cb-2a", ".testing/singlestep/v1/cb 2a.json" },
-    //.{ "test-singlestep-cb-2b", ".testing/singlestep/v1/cb 2b.json" },
-    //.{ "test-singlestep-cb-2c", ".testing/singlestep/v1/cb 2c.json" },
-    //.{ "test-singlestep-cb-2d", ".testing/singlestep/v1/cb 2d.json" },
-    //.{ "test-singlestep-cb-2e", ".testing/singlestep/v1/cb 2e.json" },
-    //.{ "test-singlestep-cb-2f", ".testing/singlestep/v1/cb 2f.json" },
-    //.{ "test-singlestep-cb-30", ".testing/singlestep/v1/cb 30.json" },
-    //.{ "test-singlestep-cb-31", ".testing/singlestep/v1/cb 31.json" },
-    //.{ "test-singlestep-cb-32", ".testing/singlestep/v1/cb 32.json" },
-    //.{ "test-singlestep-cb-33", ".testing/singlestep/v1/cb 33.json" },
-    //.{ "test-singlestep-cb-34", ".testing/singlestep/v1/cb 34.json" },
-    //.{ "test-singlestep-cb-35", ".testing/singlestep/v1/cb 35.json" },
-    //.{ "test-singlestep-cb-36", ".testing/singlestep/v1/cb 36.json" },
-    //.{ "test-singlestep-cb-37", ".testing/singlestep/v1/cb 37.json" },
-    //.{ "test-singlestep-cb-38", ".testing/singlestep/v1/cb 38.json" },
-    //.{ "test-singlestep-cb-39", ".testing/singlestep/v1/cb 39.json" },
-    //.{ "test-singlestep-cb-3a", ".testing/singlestep/v1/cb 3a.json" },
-    //.{ "test-singlestep-cb-3b", ".testing/singlestep/v1/cb 3b.json" },
-    //.{ "test-singlestep-cb-3c", ".testing/singlestep/v1/cb 3c.json" },
-    //.{ "test-singlestep-cb-3d", ".testing/singlestep/v1/cb 3d.json" },
-    //.{ "test-singlestep-cb-3e", ".testing/singlestep/v1/cb 3e.json" },
-    //.{ "test-singlestep-cb-3f", ".testing/singlestep/v1/cb 3f.json" },
+    //.{ "test-singlestep-cb-00", ".testing/singlestep/v1/cb 00.json" }, // RLC B
+    //.{ "test-singlestep-cb-01", ".testing/singlestep/v1/cb 01.json" }, // RLC C
+    //.{ "test-singlestep-cb-02", ".testing/singlestep/v1/cb 02.json" }, // RLC D
+    //.{ "test-singlestep-cb-03", ".testing/singlestep/v1/cb 03.json" }, // RLC E
+    //.{ "test-singlestep-cb-04", ".testing/singlestep/v1/cb 04.json" }, // RLC H
+    //.{ "test-singlestep-cb-05", ".testing/singlestep/v1/cb 05.json" }, // RLC L
+    //.{ "test-singlestep-cb-06", ".testing/singlestep/v1/cb 06.json" }, // RLC (HL)
+    //.{ "test-singlestep-cb-07", ".testing/singlestep/v1/cb 07.json" }, // RLC A
+    //.{ "test-singlestep-cb-08", ".testing/singlestep/v1/cb 08.json" }, // RRC B
+    //.{ "test-singlestep-cb-09", ".testing/singlestep/v1/cb 09.json" }, // RRC C
+    //.{ "test-singlestep-cb-0a", ".testing/singlestep/v1/cb 0a.json" }, // RRC D
+    //.{ "test-singlestep-cb-0b", ".testing/singlestep/v1/cb 0b.json" }, // RRC E
+    //.{ "test-singlestep-cb-0c", ".testing/singlestep/v1/cb 0c.json" }, // RRC H
+    //.{ "test-singlestep-cb-0d", ".testing/singlestep/v1/cb 0d.json" }, // RRC L
+    //.{ "test-singlestep-cb-0e", ".testing/singlestep/v1/cb 0e.json" }, // RRC (HL)
+    //.{ "test-singlestep-cb-0f", ".testing/singlestep/v1/cb 0f.json" }, // RRC A
+    //.{ "test-singlestep-cb-10", ".testing/singlestep/v1/cb 10.json" }, // RL B
+    //.{ "test-singlestep-cb-11", ".testing/singlestep/v1/cb 11.json" }, // RL C
+    //.{ "test-singlestep-cb-12", ".testing/singlestep/v1/cb 12.json" }, // RL D
+    //.{ "test-singlestep-cb-13", ".testing/singlestep/v1/cb 13.json" }, // RL E
+    //.{ "test-singlestep-cb-14", ".testing/singlestep/v1/cb 14.json" }, // RL H
+    //.{ "test-singlestep-cb-15", ".testing/singlestep/v1/cb 15.json" }, // RL L
+    //.{ "test-singlestep-cb-16", ".testing/singlestep/v1/cb 16.json" }, // RL (HL)
+    //.{ "test-singlestep-cb-17", ".testing/singlestep/v1/cb 17.json" }, // RL A
+    //.{ "test-singlestep-cb-18", ".testing/singlestep/v1/cb 18.json" }, // RR B
+    //.{ "test-singlestep-cb-19", ".testing/singlestep/v1/cb 19.json" }, // RR C
+    //.{ "test-singlestep-cb-1a", ".testing/singlestep/v1/cb 1a.json" }, // RR D
+    //.{ "test-singlestep-cb-1b", ".testing/singlestep/v1/cb 1b.json" }, // RR E
+    //.{ "test-singlestep-cb-1c", ".testing/singlestep/v1/cb 1c.json" }, // RR H
+    //.{ "test-singlestep-cb-1d", ".testing/singlestep/v1/cb 1d.json" }, // RR L
+    //.{ "test-singlestep-cb-1e", ".testing/singlestep/v1/cb 1e.json" }, // RR (HL)
+    //.{ "test-singlestep-cb-1f", ".testing/singlestep/v1/cb 1f.json" }, // RR A
+    //.{ "test-singlestep-cb-20", ".testing/singlestep/v1/cb 20.json" }, // SLA B
+    //.{ "test-singlestep-cb-21", ".testing/singlestep/v1/cb 21.json" }, // SLA C
+    //.{ "test-singlestep-cb-22", ".testing/singlestep/v1/cb 22.json" }, // SLA D
+    //.{ "test-singlestep-cb-23", ".testing/singlestep/v1/cb 23.json" }, // SLA E
+    //.{ "test-singlestep-cb-24", ".testing/singlestep/v1/cb 24.json" }, // SLA H
+    //.{ "test-singlestep-cb-25", ".testing/singlestep/v1/cb 25.json" }, // SLA L
+    //.{ "test-singlestep-cb-26", ".testing/singlestep/v1/cb 26.json" }, // SLA (HL)
+    //.{ "test-singlestep-cb-27", ".testing/singlestep/v1/cb 27.json" }, // SLA A
+    //.{ "test-singlestep-cb-28", ".testing/singlestep/v1/cb 28.json" }, // SRA B
+    //.{ "test-singlestep-cb-29", ".testing/singlestep/v1/cb 29.json" }, // SRA C
+    //.{ "test-singlestep-cb-2a", ".testing/singlestep/v1/cb 2a.json" }, // SRA D
+    //.{ "test-singlestep-cb-2b", ".testing/singlestep/v1/cb 2b.json" }, // SRA E
+    //.{ "test-singlestep-cb-2c", ".testing/singlestep/v1/cb 2c.json" }, // SRA H
+    //.{ "test-singlestep-cb-2d", ".testing/singlestep/v1/cb 2d.json" }, // SRA L
+    //.{ "test-singlestep-cb-2e", ".testing/singlestep/v1/cb 2e.json" }, // SRA (HL)
+    //.{ "test-singlestep-cb-2f", ".testing/singlestep/v1/cb 2f.json" }, // SRA A
+    //.{ "test-singlestep-cb-30", ".testing/singlestep/v1/cb 30.json" }, // SWAP B
+    //.{ "test-singlestep-cb-31", ".testing/singlestep/v1/cb 31.json" }, // SWAP C
+    //.{ "test-singlestep-cb-32", ".testing/singlestep/v1/cb 32.json" }, // SWAP D
+    //.{ "test-singlestep-cb-33", ".testing/singlestep/v1/cb 33.json" }, // SWAP E
+    //.{ "test-singlestep-cb-34", ".testing/singlestep/v1/cb 34.json" }, // SWAP H
+    //.{ "test-singlestep-cb-35", ".testing/singlestep/v1/cb 35.json" }, // SWAP L
+    //.{ "test-singlestep-cb-36", ".testing/singlestep/v1/cb 36.json" }, // SWAP (HL)
+    //.{ "test-singlestep-cb-37", ".testing/singlestep/v1/cb 37.json" }, // SWAP A
+    //.{ "test-singlestep-cb-38", ".testing/singlestep/v1/cb 38.json" }, // SRL B
+    //.{ "test-singlestep-cb-39", ".testing/singlestep/v1/cb 39.json" }, // SRL C
+    //.{ "test-singlestep-cb-3a", ".testing/singlestep/v1/cb 3a.json" }, // SRL D
+    //.{ "test-singlestep-cb-3b", ".testing/singlestep/v1/cb 3b.json" }, // SRL E
+    //.{ "test-singlestep-cb-3c", ".testing/singlestep/v1/cb 3c.json" }, // SRL H
+    //.{ "test-singlestep-cb-3d", ".testing/singlestep/v1/cb 3d.json" }, // SRL L
+    //.{ "test-singlestep-cb-3e", ".testing/singlestep/v1/cb 3e.json" }, // SRL (HL)
+    //.{ "test-singlestep-cb-3f", ".testing/singlestep/v1/cb 3f.json" }, // SRL A
     .{ "test-singlestep-cb-40", ".testing/singlestep/v1/cb 40.json" }, // BIT block
     .{ "test-singlestep-cb-41", ".testing/singlestep/v1/cb 41.json" },
     .{ "test-singlestep-cb-42", ".testing/singlestep/v1/cb 42.json" },
