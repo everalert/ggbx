@@ -321,6 +321,37 @@ pub fn tick(self: *Processor) !void {
                 flags.H = (value & 0x0F) == 0xF;
             }
         },
+        .DAA => {
+            const flags = self.F();
+            if (flags.N) {
+                if (flags.C) self.R[7] -%= 0x60;
+                if (flags.H) self.R[7] -%= 0x06;
+            } else {
+                flags.C |= (self.R[7] & 0xFF) > 0x99;
+                if (flags.C) self.R[7] +%= 0x60;
+                if (flags.H or (self.R[7] & 0x0F) > 0x09) self.R[7] +%= 0x06;
+            }
+            flags.Z = self.R[7] == 0;
+            flags.H = false;
+        },
+        .CPL => {
+            self.R[7] = ~self.R[7];
+            const flags = self.F();
+            flags.N = true;
+            flags.H = true;
+        },
+        .SCF => {
+            const flags = self.F();
+            flags.N = false;
+            flags.H = false;
+            flags.C = true;
+        },
+        .CCF => {
+            const flags = self.F();
+            flags.N = false;
+            flags.H = false;
+            flags.C = !flags.C;
+        },
         .RLCA => {
             self.R[7] = (self.R[7] << 1) | (self.R[7] >> 7);
             const flags = self.F();
@@ -355,36 +386,93 @@ pub fn tick(self: *Processor) !void {
             flags.H = false;
             flags.C = new_carry;
         },
-        .DAA => {
+        .RLC => {
+            assert(inst.operand1.kind == .R); // always RR r
             const flags = self.F();
-            if (flags.N) {
-                if (flags.C) self.R[7] -%= 0x60;
-                if (flags.H) self.R[7] -%= 0x06;
-            } else {
-                flags.C |= (self.R[7] & 0xFF) > 0x99;
-                if (flags.C) self.R[7] +%= 0x60;
-                if (flags.H or (self.R[7] & 0x0F) > 0x09) self.R[7] +%= 0x06;
-            }
-            flags.Z = self.R[7] == 0;
-            flags.H = false;
-        },
-        .CPL => {
-            self.R[7] = ~self.R[7];
-            const flags = self.F();
-            flags.N = true;
-            flags.H = true;
-        },
-        .SCF => {
-            const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = (value_p << 1) | (value_p >> 7);
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
             flags.N = false;
             flags.H = false;
-            flags.C = true;
+            flags.C = (value & 0x01) > 0;
         },
-        .CCF => {
+        .RRC => {
+            assert(inst.operand1.kind == .R); // always RR r
             const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = (value_p >> 1) | (value_p << 7);
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
             flags.N = false;
             flags.H = false;
-            flags.C = !flags.C;
+            flags.C = (value & 0x80) > 0;
+        },
+        .RL => {
+            assert(inst.operand1.kind == .R); // always RR r
+            const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = (value_p << 1) | @as(u8, @intFromBool(flags.C));
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (value_p & 0x80) > 0;
+        },
+        .RR => {
+            assert(inst.operand1.kind == .R); // always RR r
+            const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = (value_p >> 1) | (@as(u8, @intFromBool(flags.C)) << 7);
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (value_p & 0x01) > 0;
+        },
+        .SLA => {
+            assert(inst.operand1.kind == .R); // always RR r
+            const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = value_p << 1;
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (value_p & 0x80) > 0;
+        },
+        .SRA => {
+            assert(inst.operand1.kind == .R); // always RR r
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = (value_p >> 1) | (value_p & 0x80);
+            const flags = self.F();
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (value_p & 0x01) > 0;
+        },
+        .SWAP => {
+            assert(inst.operand1.kind == .R); // always RR r
+            const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = (value_p << 4) | (value_p >> 4);
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = false;
+        },
+        .SRL => {
+            assert(inst.operand1.kind == .R); // always RR r
+            const flags = self.F();
+            const value_p: u8 = @truncate(self.operand_read(inst.operand1));
+            const value = value_p >> 1;
+            self.operand_write(inst.operand1, value);
+            flags.Z = value == 0;
+            flags.N = false;
+            flags.H = false;
+            flags.C = (value_p & 0x01) > 0;
         },
         .BIT => {
             assert(inst.operand1.kind == .Value);
