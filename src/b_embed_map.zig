@@ -33,7 +33,7 @@ pub inline fn make_embed_modules(b: *Build, files: []const EmbedMap) []const Mod
 /// currently using 7.0 release
 pub const ROM_MAP_BOOT = [_]EmbedMap{
     .{ "boot-dmg0",          ".boot/dmg0_boot.bin" },
-    //.{ "boot-dmg",           ".boot/dmg_boot.bin" },
+    .{ "boot-dmg",           ".boot/dmg_boot.bin" },
     //.{ "boot-mgb",           ".boot/mgb_boot.bin" },
     //.{ "boot-cgb0",          ".boot/cgb0_boot.bin" },
     //.{ "boot-cgb",           ".boot/cgb_boot.bin" },

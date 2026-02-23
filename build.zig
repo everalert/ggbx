@@ -55,11 +55,11 @@ fn bin_ggbx(b: *Build, opts: *const GlobalOptions) *StepCompile {
         }),
     });
 
-    //const module_opts = .{ .target = opts.Target, .optimize = opts.Optimize, .strip = opts.Strip };
-    //if (b.lazyDependency("sdl", module_opts)) |dep| {
-    //    const sdl_lib = dep.artifact("SDL3");
-    //    bin.root_module.linkLibrary(sdl_lib);
-    //}
+    const module_opts = .{ .target = opts.Target, .optimize = opts.Optimize, .strip = opts.Strip };
+    if (b.lazyDependency("sdl", module_opts)) |dep| {
+        const sdl_lib = dep.artifact("SDL3");
+        bin.root_module.linkLibrary(sdl_lib);
+    }
 
     // TODO: verify boot rom checksums at compile time
     for (EMBED_MAP.ROM_MAP_BOOT) |asset|

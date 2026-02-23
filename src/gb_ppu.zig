@@ -19,14 +19,10 @@ line_state: LineState,
 fetch_state: FetchState,
 fetch_clock: u16,
 fetch_data: u16,
-fetch_tile_offset: u16,
-fetch_tmap_offset: u16,
 fetch_tile_id: u16,
+fetch_tile_pixel: u16,
 fifo_bg: PixelFifo, // background
 fifo_ob: PixelFifo, // object/sprite
-
-bmap: []u8, // background map, slice in vram
-tmap: []u8, // tilemap, slice in vram
 
 LCDC: u8,
 STAT: u8,
@@ -48,7 +44,7 @@ const FetchState = enum { GetTile, GetDataL, GetDataH, Push };
 const PixelFifo = struct {
     pixels: [16]u8,
     head: u4,
-    len: u4,
+    len: u8,
 
     pub fn reset(self: *PixelFifo) void {
         self.head = 0;
@@ -64,7 +60,7 @@ const PixelFifo = struct {
 
     pub fn push_row(self: *PixelFifo, pixels: *[8]u8) void {
         assert(self.len <= 8);
-        for (0..8) |i| self.pixels[self.head +% self.len +% i] = pixels[i];
+        for (0..8) |i| self.pixels[@as(u4, @truncate(self.head + self.len + i))] = pixels[i];
         self.len += 8;
     }
 };
@@ -84,8 +80,8 @@ pub const VTable = struct {
         .cb_oam_search = null_cb,
     };
 
-    fn null_cb(_: *PPU) void {}
-    fn null_put_pixel(_: *PPU, _: u8, _: u8, _: u24) void {}
+    pub fn null_cb(_: *PPU) void {}
+    pub fn null_put_pixel(_: *PPU, _: u8, _: u8, _: u24) void {}
 };
 
 //------------------------------------------------------------------------------
@@ -100,9 +96,7 @@ pub fn init(vram: []u8, oam: []u8, vtbl: *const VTable) PPU {
         .oam = oam,
         .vtbl = vtbl,
         .line_state = .OAMSearch,
-        .fetch_state = .Start,
-        .bmap = vram[0x0000..0x1000], // TODO: set state at runtime based on PPU state
-        .tmap = vram[0x1800..0x1C00], // TODO: set state at runtime based on PPU state
+        .fetch_state = .GetTile,
     });
 }
 
@@ -120,7 +114,7 @@ pub fn tick(self: *PPU) void {
             break :st .OAMSearch;
         },
         .PixelTransfer => {
-            if (self.LX % 160 == 0) continue :st self.line_transition_hblank();
+            if (self.LX > 0 and self.LX % 160 == 0) continue :st self.line_transition_hblank();
             self.fifo_push();
             self.fifo_fetch();
             break :st .PixelTransfer;
@@ -149,15 +143,16 @@ inline fn line_transition_pixel_transfer(self: *PPU) LineState {
     self.fetch_state = .GetTile;
     self.fetch_clock = 0;
     self.fetch_data = 0;
-    self.fetch_tile_offset = self.LY % 8;
-    self.fetch_tmap_offset = (self.LY / 8) * 32;
+    self.fetch_tile_pixel = 0;
+    self.fifo_bg.reset();
+    self.fifo_ob.reset();
     self.vtbl.cb_pixel_transfer(self);
     return .PixelTransfer;
 }
 
 inline fn line_transition_hblank(self: *PPU) LineState {
-    //assert(self.hclock >= 252);
-    //assert(self.hclock < 370);
+    assert(self.hclock >= 252);
+    assert(self.hclock < 370);
     self.LX = 0;
     self.vtbl.cb_hblank(self);
     return .HBlank;
@@ -179,7 +174,7 @@ fn fifo_push(self: *PPU) void {
 
     // NOTE: assumes "pixel" is just a u2 index, need to actually process for reals
     const pixel = self.fifo_bg.pop_one();
-    const colors = [_]u24{ 0x000000, 0x555555, 0xAAAAAA, 0xFFFFFF };
+    const colors = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
     const color = colors[@as(u2, @truncate(pixel))];
     self.vtbl.put_pixel(self, self.LX, self.LY, color);
 }
@@ -188,42 +183,60 @@ fn fifo_fetch(self: *PPU) void {
     defer self.fetch_clock += 1;
 
     // fetch takes 2 t-cycles per iteration
-    if (self.fetch_state != .Start and self.fetch_clock % 2 != 0) return;
+    if (self.fetch_clock % 2 == 0) return;
 
     self.fetch_state = st: switch (self.fetch_state) {
         .GetTile => {
-            self.fetch_tile_id = self.tmap[self.fetch_tmap_offset + self.fetch_tile_offset];
+            const offset = self.tilemap_start_offset() + self.fetch_tile_pixel;
+            self.fetch_tile_id = self.vram[offset];
             break :st .GetDataL;
         },
         .GetDataL => {
-            self.fetch_data = self.bmap[self.fetch_tile_id * 16 + self.fetch_tile_offset * 2];
+            const offset = self.fetch_tile_id * 16 + self.tile_row() * 2;
+            self.fetch_data = self.vram[offset];
             break :st .GetDataH;
         },
         .GetDataH => {
-            self.fetch_data |= @as(u16, self.bmap[self.fetch_tile_id * 16 + self.fetch_tile_offset * 2]) << 8;
+            const offset = self.fetch_tile_id * 16 + self.tile_row() * 2;
+            self.fetch_data |= @as(u16, self.vram[offset]) << 8;
             continue :st .Push; // immediately attempt to push
         },
         .Push => {
             // wait if not enough space
             if (self.fifo_bg.len > 8) break :st .Push;
 
-            // https://graphics.stanford.edu/~seander/bithacks.html#Interleave64bitOps
-            const x: u64 = self.fetch_data & 0x00FF;
-            const y: u64 = self.fetch_data >> 8;
-            var interleaved =
-                ((x * 0x0101010101010101 & 0x8040201008040201) * 0x0102040810204081 >> 49) & 0x5555 |
-                ((y * 0x0101010101010101 & 0x8040201008040201) * 0x0102040810204081 >> 48) & 0xAAAA;
+            // https://graphics.stanford.edu/~seander/bithacks.html#InterleaveBMN
+            var x: u32 = self.fetch_data & 0x00FF;
+            var y: u32 = self.fetch_data >> 8;
+            inline for ([4]u32{ 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 }, [4]u5{ 8, 4, 2, 1 }) |b, s| {
+                x = (x | (x << s)) & b;
+                y = (y | (y << s)) & b;
+            }
+            var interleaved: u16 = @truncate(x | (y << 1));
 
             var pixels: [8]u8 = undefined;
-            for (0..8) |i| {
-                pixels[i] = @truncate(interleaved & 0x0003);
+            inline for (1..9) |i| {
+                pixels[8 - i] = @truncate(interleaved & 0x0003);
                 interleaved >>= 2;
             }
+
             self.fifo_bg.push_row(&pixels);
+            self.fetch_tile_pixel += 1;
 
             break :st .GetTile;
         },
     };
+}
+
+// 8 scanlines per tile
+inline fn tile_row(self: *const PPU) u16 {
+    return self.LY % 8;
+}
+
+// NOTE: for now, assuming tilemap1 (0x9800)
+// 1 byte per tile in map, 32 tiles per row
+inline fn tilemap_start_offset(self: *const PPU) u16 {
+    return @as(u16, 0x1800) + @as(u16, self.LY / 8) * 32;
 }
 
 //------------------------------------------------------------------------------

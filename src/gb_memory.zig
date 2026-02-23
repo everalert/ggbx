@@ -48,8 +48,6 @@ pub const StandardMemory = struct {
             .memory = .{ .vtbl = &vtbl },
         });
         @memcpy(&m.BOOT, bootrom);
-        @memset(m.ROM, 0);
-        @memset(m.WRAM, 0);
         return m;
     }
 
