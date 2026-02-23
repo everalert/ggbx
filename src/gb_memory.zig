@@ -30,6 +30,7 @@ pub const StandardMemory = struct {
     PPU: *PPU,
     BOOT: [0x100]u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
+    ILLEGAL: [0x60]u8, // "not usable" memory, TODO: impl properly somewhere
     memory: Memory,
 
     const vtbl: VTable = .{
@@ -48,9 +49,15 @@ pub const StandardMemory = struct {
             .memory = .{ .vtbl = &vtbl },
         });
         @memcpy(&m.BOOT, bootrom);
+        @memset(&m.IOREG, 0);
+        @memset(&m.ILLEGAL, 0);
         return m;
     }
 
+    // TODO: really need to ditch this and use read/write callbacks for different
+    //  sections, because the behaviour of attempting to read/write depends on
+    //  internal state. for example, the ROM should return all 1-bits when there
+    //  is no cartridge inserted, which affects how the boot sequence looks
     inline fn map(self: *StandardMemory, addr: u16) *u8 {
         return switch (addr) {
             // ROM/BOOT
@@ -68,7 +75,7 @@ pub const StandardMemory = struct {
             // object attribute memory
             0xFE00...0xFE9F => &self.PPU.oam[addr - 0xFE00], // TODO: use PPU-based accessor
             // "not usable" memory
-            //0xFEA0...0xFEFF =>
+            0xFEA0...0xFEFF => &self.ILLEGAL[addr - 0xFEA0],
             // IO, HRAM, IER
             0xFF00...0xFF3F => &self.IOREG[addr & 0xFF],
             0xFF40 => &self.PPU.LCDC,
