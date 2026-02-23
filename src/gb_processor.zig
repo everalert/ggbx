@@ -18,6 +18,7 @@ IE: u8,
 R: [8]u8, // B C D E H L F A; ordered specifically for instruction compatibility
 PC: u16,
 SP: u16,
+IME: u8,
 
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
@@ -463,6 +464,13 @@ pub fn tick(self: *Processor) !void {
             const value: u8 = @truncate(self.operand_read(inst.operand2));
             const mask = @as(u8, 1) << @as(u3, @truncate(inst.operand1.value));
             self.operand_write(inst.operand2, value | mask);
+        },
+        .EI => {
+            self.IME = 1;
+        },
+        .DI => {
+            // FIXME: there's probably more to this, gbctr doesn't go into detail though
+            self.IME = 0;
         },
         .PREFIX => {},
         .NOP => {},

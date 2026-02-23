@@ -294,14 +294,14 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-f0",    ".testing/singlestep/v1/f0.json" }, // LD A, (0xFF00+u8)
     .{ "test-singlestep-f1",    ".testing/singlestep/v1/f1.json" }, // POP AF
     .{ "test-singlestep-f2",    ".testing/singlestep/v1/f2.json" }, // LD A, (0xFF00+C)
-    //.{ "test-singlestep-f3",    ".testing/singlestep/v1/f3.json" }, // DI
+    .{ "test-singlestep-f3",    ".testing/singlestep/v1/f3.json" }, // DI
     .{ "test-singlestep-f5",    ".testing/singlestep/v1/f5.json" }, // PUSH AF
     .{ "test-singlestep-f6",    ".testing/singlestep/v1/f6.json" }, // OR A, u8
     .{ "test-singlestep-f7",    ".testing/singlestep/v1/f7.json" }, // RST 0x30
     //.{ "test-singlestep-f8",    ".testing/singlestep/v1/f8.json" }, // LD HL, SP+i8
     .{ "test-singlestep-f9",    ".testing/singlestep/v1/f9.json" }, // LD SP, HL
     .{ "test-singlestep-fa",    ".testing/singlestep/v1/fa.json" }, // LD A, (u16)
-    //.{ "test-singlestep-fb",    ".testing/singlestep/v1/fb.json" }, // EI
+    //.{ "test-singlestep-fb",    ".testing/singlestep/v1/fb.json" }, // EI, WARN: adds "ei" field to "final"
     .{ "test-singlestep-fe",    ".testing/singlestep/v1/fe.json" }, // CP A, u8
     .{ "test-singlestep-ff",    ".testing/singlestep/v1/ff.json" }, // RST 0x38
     .{ "test-singlestep-cb-00", ".testing/singlestep/v1/cb 00.json" }, // RLC B

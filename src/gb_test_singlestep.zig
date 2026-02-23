@@ -92,7 +92,7 @@ const TestFormat = struct {
             cpu.PC = self.pc;
             cpu.SP = self.sp;
             cpu.IE = self.ie;
-            //cpu.IME = self.ime; // FIXME: impl ime on cpu and enable here
+            cpu.IME = self.ime;
             for (self.ram) |ram| cpu.memory.write(@truncate(ram[0]), @truncate(ram[1]));
         }
 
@@ -133,7 +133,7 @@ const TestFormat = struct {
             result &= @intFromBool(cpu.R[7] == self.a);
             result &= @intFromBool(cpu.PC == self.pc);
             result &= @intFromBool(cpu.SP == self.sp);
-            //result &= @intFromBool(cpu.IME == self.ime); // FIXME: impl ime on cpu and enable here
+            result &= @intFromBool(cpu.IME == self.ime);
             for (self.ram) |ram|
                 result &= @intFromBool(cpu.memory.read(@truncate(ram[0])) == ram[1]);
             return result > 0;
