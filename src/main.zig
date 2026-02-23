@@ -12,7 +12,8 @@ const Memory = @import("gb_memory.zig");
 const PPU = @import("gb_ppu.zig");
 
 const BOOT = @embedFile("boot-dmg");
-var ROM = @as([0x4000]u8, @splat(0xFF)); // "empty" ROM (no cart) returns 1 bits on real hardware
+const GAME = @embedFile("game-tetris");
+var ROM = @as([0x8000]u8, @splat(0xFF)); // "empty" ROM (no cart) returns 1 bits on real hardware
 var WRAM = std.mem.zeroes([0x2000]u8);
 var VRAM = std.mem.zeroes([0x2000]u8);
 var OAM = std.mem.zeroes([0xA0]u8);
@@ -116,6 +117,7 @@ const App = struct {
 
         // APP
 
+        @memcpy(&ROM, GAME);
         self.gb_memory = .init(&ROM, &WRAM, &self.rd.gb_ppu, BOOT);
         self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_ppu);
 

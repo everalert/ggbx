@@ -38,7 +38,7 @@ pub const StandardMemory = struct {
     };
 
     pub fn init(rom: []u8, wram: []u8, ppu: *PPU, bootrom: []const u8) StandardMemory {
-        assert(rom.len == 0x4000);
+        assert(rom.len >= 0x8000);
         assert(wram.len == 0x2000);
         assert(bootrom.len == 0x100);
         var m = std.mem.zeroInit(StandardMemory, .{

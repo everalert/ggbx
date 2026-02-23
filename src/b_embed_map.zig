@@ -50,6 +50,13 @@ pub const ROM_MAP_BOOT = [_]EmbedMap{
 // zig fmt: on
 
 // zig fmt: off
+/// no help on finding game roms, sorry
+pub const ROM_MAP_GAME = [_]EmbedMap{
+    .{ "game-tetris",          ".games/Tetris (Japan) (En).gb" }, // checksum: 63F9407D
+};
+// zig fmt: on
+
+// zig fmt: off
 /// https://github.com/SingleStepTests/sm83
 /// currently using repo at commit f9c30210245dd691661db39f5ace022c465ecc2f
 pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
