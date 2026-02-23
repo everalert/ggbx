@@ -191,17 +191,17 @@ fn fifo_fetch(self: *PPU) void {
 
     self.fetch_state = st: switch (self.fetch_state) {
         .GetTile => {
-            const offset = self.tilemap_start_offset() + self.fetch_tile_pixel;
+            const offset = self.tilemap_offset();
             self.fetch_tile_id = self.vram[offset];
             break :st .GetDataL;
         },
         .GetDataL => {
-            const offset = self.fetch_tile_id * 16 + self.tile_row() * 2;
+            const offset = self.tile_offset();
             self.fetch_data = self.vram[offset];
             break :st .GetDataH;
         },
         .GetDataH => {
-            const offset = self.fetch_tile_id * 16 + self.tile_row() * 2;
+            const offset = self.tile_offset();
             self.fetch_data |= @as(u16, self.vram[offset]) << 8;
             continue :st .Push; // immediately attempt to push
         },
@@ -225,15 +225,23 @@ fn fifo_fetch(self: *PPU) void {
     };
 }
 
-// 8 scanlines per tile
-inline fn tile_row(self: *const PPU) u16 {
-    return self.LY % 8;
+inline fn tile_y(self: *const PPU) u16 {
+    return self.tilemap_y() % 8; // 8 scanlines (rows) per tile
+}
+
+inline fn tile_offset(self: *const PPU) u16 {
+    return self.fetch_tile_id * 16 + self.tile_y() * 2; // 16 bytes per tile row, 2 per pixel
+}
+
+inline fn tilemap_y(self: *const PPU) u16 {
+    //return self.LY; // from top-left only
+    return self.SCY +% self.LY; // from screen y
 }
 
 // NOTE: for now, assuming tilemap1 (0x9800)
-// 1 byte per tile in map, 32 tiles per row
-inline fn tilemap_start_offset(self: *const PPU) u16 {
-    return @as(u16, 0x1800) + @as(u16, self.LY / 8) * 32;
+inline fn tilemap_offset(self: *const PPU) u16 {
+    const start = self.tilemap_y() / 8 * 32; // 32 tiles per tilemap row
+    return @as(u16, 0x1800) + start + self.fetch_tile_pixel;
 }
 
 //------------------------------------------------------------------------------
