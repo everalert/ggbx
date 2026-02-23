@@ -37,12 +37,16 @@ BGP: u8,
 OBP0: u8,
 OBP1: u8,
 
+const COLOR_MAP = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
+
 const LineState = enum { OAMSearch, PixelTransfer, HBlank, VBlank };
 
 const FetchState = enum { GetTile, GetDataL, GetDataH, Push };
 
+// TODO: might be able to represent pixels here as a single u16, and then be able
+// to push_row without a loop by doing a single bit rotate -> AND
 const PixelFifo = struct {
-    pixels: [16]u8,
+    pixels: [16]u2,
     head: u4,
     len: u8,
 
@@ -51,17 +55,20 @@ const PixelFifo = struct {
         self.len = 0;
     }
 
-    pub fn pop_one(self: *PixelFifo) u8 {
+    pub fn pop_one(self: *PixelFifo) u2 {
         assert(self.len > 8);
         defer self.head +%= 1;
         defer self.len -= 1;
         return self.pixels[self.head];
     }
 
-    pub fn push_row(self: *PixelFifo, pixels: *[8]u8) void {
+    pub fn push_row(self: *PixelFifo, pixels: u16) void {
         assert(self.len <= 8);
-        for (0..8) |i| self.pixels[@as(u4, @truncate(self.head + self.len + i))] = pixels[i];
-        self.len += 8;
+        defer self.len += 8;
+        inline for (0..8) |i| {
+            const pi: u4 = @truncate(i + self.head + self.len);
+            self.pixels[pi] = @truncate(pixels >> @as(u4, @truncate((7 - i) * 2)));
+        }
     }
 };
 
@@ -89,8 +96,6 @@ pub const VTable = struct {
 pub fn init(vram: []u8, oam: []u8, vtbl: *const VTable) PPU {
     assert(vram.len == 0x2000);
     assert(oam.len == 0xA0);
-    //@memset(vram, 0);
-    //@memset(oam, 0);
     return std.mem.zeroInit(PPU, .{
         .vram = vram,
         .oam = oam,
@@ -172,11 +177,10 @@ fn fifo_push(self: *PPU) void {
     if (self.fifo_bg.len <= 8) return;
     defer self.LX += 1;
 
-    // NOTE: assumes "pixel" is just a u2 index, need to actually process for reals
-    const pixel = self.fifo_bg.pop_one();
-    const colors = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
-    const color = colors[@as(u2, @truncate(pixel))];
-    self.vtbl.put_pixel(self, self.LX, self.LY, color);
+    const pixel: u2 = @truncate(self.fifo_bg.pop_one());
+    const ci = (self.BGP >> (@as(u3, pixel) * 2)) & 0b11;
+
+    self.vtbl.put_pixel(self, self.LX, self.LY, COLOR_MAP[ci]);
 }
 
 fn fifo_fetch(self: *PPU) void {
@@ -212,15 +216,8 @@ fn fifo_fetch(self: *PPU) void {
                 x = (x | (x << s)) & b;
                 y = (y | (y << s)) & b;
             }
-            var interleaved: u16 = @truncate(x | (y << 1));
-
-            var pixels: [8]u8 = undefined;
-            inline for (1..9) |i| {
-                pixels[8 - i] = @truncate(interleaved & 0x0003);
-                interleaved >>= 2;
-            }
-
-            self.fifo_bg.push_row(&pixels);
+            const pixels: u16 = @truncate(x | (y << 1));
+            self.fifo_bg.push_row(pixels);
             self.fetch_tile_pixel += 1;
 
             break :st .GetTile;
