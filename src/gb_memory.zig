@@ -30,7 +30,6 @@ pub const StandardMemory = struct {
     PPU: *PPU,
     BOOT: [0x100]u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
-    ILLEGAL: [0x60]u8, // "not usable" memory, TODO: impl properly somewhere
     memory: Memory,
 
     const vtbl: VTable = .{
@@ -50,7 +49,6 @@ pub const StandardMemory = struct {
         });
         @memcpy(&m.BOOT, bootrom);
         @memset(&m.IOREG, 0);
-        @memset(&m.ILLEGAL, 0);
         return m;
     }
 
@@ -58,7 +56,7 @@ pub const StandardMemory = struct {
     //  sections, because the behaviour of attempting to read/write depends on
     //  internal state. for example, the ROM should return all 1-bits when there
     //  is no cartridge inserted, which affects how the boot sequence looks
-    inline fn map(self: *StandardMemory, addr: u16) *u8 {
+    inline fn map(self: *StandardMemory, addr: u16) ?*u8 {
         return switch (addr) {
             // ROM/BOOT
             0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.ROM[addr] else &self.BOOT[addr],
@@ -75,7 +73,7 @@ pub const StandardMemory = struct {
             // object attribute memory
             0xFE00...0xFE9F => &self.PPU.oam[addr - 0xFE00], // TODO: use PPU-based accessor
             // "not usable" memory
-            0xFEA0...0xFEFF => &self.ILLEGAL[addr - 0xFEA0],
+            0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
             0xFF00...0xFF3F => &self.IOREG[addr & 0xFF],
             0xFF40 => &self.PPU.LCDC,
@@ -90,19 +88,21 @@ pub const StandardMemory = struct {
             0xFF49 => &self.PPU.OBP1,
             0xFF4A => &self.PPU.WY,
             0xFF4B => &self.PPU.WX,
-            0xFF4C...0xFFFF => &self.IOREG[addr & 0xFF],
+            0xFF4C...0xFF4F => &self.IOREG[addr & 0xFF],
+            0xFF50 => null, // TODO: impl joypad
+            0xFF51...0xFFFF => &self.IOREG[addr & 0xFF],
             else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
         };
     }
 
     fn write(m: *Memory, addr: u16, value: u8) void {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
-        self.map(addr).* = value;
+        if (self.map(addr)) |p| p.* = value;
     }
 
     fn read(m: *Memory, addr: u16) u8 {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
-        return self.map(addr).*;
+        return if (self.map(addr)) |p| p.* else 0xFF;
     }
 };
 
