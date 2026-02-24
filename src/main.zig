@@ -11,13 +11,13 @@ const Processor = @import("gb_processor.zig");
 const Memory = @import("gb_memory.zig");
 const PPU = @import("gb_ppu.zig");
 
+const Video = @import("app_video.zig");
+
 const BOOT = @embedFile("boot-dmg");
 const GAME = @embedFile("game-tetris");
 var ROM = @as([0x8000]u8, @splat(0xFF)); // "empty" ROM (no cart) returns 1 bits on real hardware
 var WRAM = std.mem.zeroes([0x2000]u8);
-var VRAM = std.mem.zeroes([0x2000]u8);
-var OAM = std.mem.zeroes([0xA0]u8);
-var FRAMEBUFFER = std.mem.zeroes([160 * 144 * 4]u8);
+var MEM_VIDEO = std.mem.zeroes([Video.SIZE_MEMORY]u8);
 
 const WINDOW_W = 160 * 6;
 const WINDOW_H = 144 * 6;
@@ -27,35 +27,26 @@ const Renderer = struct {
     window: ?*c.SDL_Window,
     renderer: ?*c.SDL_Renderer,
 
-    gb_ppu: PPU,
-    gb_screen: *c.SDL_Texture,
-    gb_framebuffer: []u8,
+    gb_video: Video,
 
     pub const empty: Renderer = .{
         .window = null,
         .renderer = null,
-        .gb_ppu = undefined,
-        .gb_screen = undefined,
-        .gb_framebuffer = undefined,
+        .gb_video = undefined,
     };
 
-    pub fn init(gb_fb: []u8, gb_vram: []u8, gb_oam: []u8) !Renderer {
-        assert(gb_fb.len == 160 * 144 * 4); // w * h * rgba
-
+    pub fn init(video_memory: []u8) !Renderer {
         var rd: Renderer = .empty;
 
         SDLE(c.SDL_SetHint(c.SDL_HINT_RENDER_VSYNC, "1")) catch {};
         try SDLE(c.SDL_CreateWindowAndRenderer("GGBX", WINDOW_W, WINDOW_H, 0, &rd.window, &rd.renderer));
 
         errdefer comptime unreachable;
+
         SDLEP(c.SDL_SetRenderDrawBlendMode(rd.renderer, c.SDL_BLENDMODE_BLEND));
         //SDLE(c.SDL_SetWindowResizable(rd.window, true)) catch {};
 
-        rd.gb_ppu = .init(gb_vram, gb_oam, &PPUVTable);
-        rd.gb_framebuffer = gb_fb;
-        rd.gb_screen =
-            SDLEP(c.SDL_CreateTexture(rd.renderer, PIXELFORMAT, c.SDL_TEXTUREACCESS_STREAMING, 160, 144));
-        SDLEP(c.SDL_SetTextureScaleMode(rd.gb_screen, c.SDL_SCALEMODE_PIXELART));
+        rd.gb_video = .init(rd.renderer.?, video_memory);
 
         return rd;
     }
@@ -63,31 +54,6 @@ const Renderer = struct {
     pub fn deinit(self: *Renderer) void {
         c.SDL_DestroyWindow(self.window);
         c.SDL_DestroyRenderer(self.renderer);
-    }
-
-    pub const PPUVTable = PPU.VTable{
-        .put_pixel = ppu_put_pixel,
-        .cb_vblank = ppu_cb_vblank,
-        .cb_hblank = PPU.VTable.null_cb,
-        .cb_oam_search = PPU.VTable.null_cb,
-        .cb_pixel_transfer = PPU.VTable.null_cb,
-    };
-
-    fn ppu_put_pixel(ppu: *PPU, x: u8, y: u8, rgb: u24) void {
-        const self: *Renderer = @alignCast(@fieldParentPtr("gb_ppu", ppu));
-        const i = (@as(u16, y) * 160 + x);
-        std.mem.bytesAsSlice(u32, self.gb_framebuffer)[i] = (@as(u32, rgb) << 8) | 0x000000FF;
-    }
-
-    fn ppu_cb_vblank(ppu: *PPU) void {
-        const self: *Renderer = @alignCast(@fieldParentPtr("gb_ppu", ppu));
-        var pixels: [*]u32 = undefined;
-        var pitch: c_int = undefined; // in bytes, not values
-        if (c.SDL_LockTexture(self.gb_screen, null, @ptrCast(&pixels), &pitch)) {
-            defer c.SDL_UnlockTexture(self.gb_screen);
-            const fb = std.mem.bytesAsSlice(u32, self.gb_framebuffer);
-            for (0..160 * 144) |i| pixels[i] = fb[i];
-        }
     }
 };
 
@@ -112,14 +78,14 @@ const App = struct {
 
         // SDL VIDEO INIT
 
-        self.rd = Renderer.init(&FRAMEBUFFER, &VRAM, &OAM) catch |e|
+        self.rd = Renderer.init(&MEM_VIDEO) catch |e|
             std.debug.panic("initializing RenderData failed: {s}", .{@errorName(e)});
 
         // APP
 
         @memcpy(&ROM, GAME);
-        self.gb_memory = .init(&ROM, &WRAM, &self.rd.gb_ppu, BOOT);
-        self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_ppu);
+        self.gb_memory = .init(&ROM, &WRAM, &self.rd.gb_video.ppu, BOOT);
+        self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_video.ppu);
 
         self.step = true;
     }
@@ -179,7 +145,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
     SDLEP(c.SDL_RenderClear(rd.renderer));
     SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0xFF, 0xFF, 0xFF, 0xFF));
-    SDLEP(c.SDL_RenderTexture(app.rd.renderer, app.rd.gb_screen, null, null));
+    SDLEP(c.SDL_RenderTexture(app.rd.renderer, app.rd.gb_video.texture_screen, null, null));
     SDLEP(c.SDL_RenderPresent(rd.renderer));
 
     return c.SDL_APP_CONTINUE;
