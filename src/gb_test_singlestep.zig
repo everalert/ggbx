@@ -91,14 +91,14 @@ const TestFormat = struct {
             cpu.R[7] = self.a;
             cpu.PC = self.pc;
             cpu.SP = self.sp;
-            cpu.IE = self.ie;
-            cpu.IME = (self.ime > 0);
+            //cpu.IE = self.ie; // "please ignore IE and IME for now"
+            //cpu.IME = (self.ime > 0);
             for (self.ram) |ram| cpu.memory.write(@truncate(ram[0]), @truncate(ram[1]));
         }
 
         pub fn format(self: CPUStateInitial, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             try writer.print("CPU(", .{});
-            try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4}", .{ self.pc, self.sp });
+            try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4} IME:{d}", .{ self.pc, self.sp, self.ime });
             try writer.print(
                 " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
                 .{ self.b, self.c, self.d, self.e, self.h, self.l, self.f, self.a },
@@ -133,7 +133,7 @@ const TestFormat = struct {
             result &= @intFromBool(cpu.R[7] == self.a);
             result &= @intFromBool(cpu.PC == self.pc);
             result &= @intFromBool(cpu.SP == self.sp);
-            result &= @intFromBool(cpu.IME == (self.ime > 0));
+            //result &= @intFromBool(cpu.IME == (self.ime > 0)); // "please ignore IE and IME for now"
             for (self.ram) |ram|
                 result &= @intFromBool(cpu.memory.read(@truncate(ram[0])) == ram[1]);
             return result > 0;
@@ -141,7 +141,7 @@ const TestFormat = struct {
 
         pub fn format(self: CPUStateFinal, writer: *std.Io.Writer) std.Io.Writer.Error!void {
             try writer.print("CPU(", .{});
-            try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4}", .{ self.pc, self.sp });
+            try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4} IME:{d}", .{ self.pc, self.sp, self.ime });
             try writer.print(
                 " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
                 .{ self.b, self.c, self.d, self.e, self.h, self.l, self.f, self.a },
