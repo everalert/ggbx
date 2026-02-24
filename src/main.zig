@@ -24,31 +24,27 @@ const WINDOW_H = 144 * 6;
 const PIXELFORMAT = c.SDL_PIXELFORMAT_RGBA8888;
 
 const Renderer = struct {
-    window: ?*c.SDL_Window,
-    renderer: ?*c.SDL_Renderer,
+    window: *c.SDL_Window,
+    renderer: *c.SDL_Renderer,
 
     gb_video: Video,
 
-    pub const empty: Renderer = .{
-        .window = null,
-        .renderer = null,
-        .gb_video = undefined,
-    };
-
     pub fn init(video_memory: []u8) !Renderer {
-        var rd: Renderer = .empty;
+        var window: ?*c.SDL_Window = undefined;
+        var renderer: ?*c.SDL_Renderer = undefined;
 
         SDLE(c.SDL_SetHint(c.SDL_HINT_RENDER_VSYNC, "1")) catch {};
-        try SDLE(c.SDL_CreateWindowAndRenderer("GGBX", WINDOW_W, WINDOW_H, 0, &rd.window, &rd.renderer));
-
+        try SDLE(c.SDL_CreateWindowAndRenderer("GGBX", WINDOW_W, WINDOW_H, 0, &window, &renderer));
         errdefer comptime unreachable;
 
-        SDLEP(c.SDL_SetRenderDrawBlendMode(rd.renderer, c.SDL_BLENDMODE_BLEND));
+        SDLEP(c.SDL_SetRenderDrawBlendMode(renderer, c.SDL_BLENDMODE_BLEND));
         //SDLE(c.SDL_SetWindowResizable(rd.window, true)) catch {};
 
-        rd.gb_video = .init(rd.renderer.?, video_memory);
-
-        return rd;
+        return Renderer{
+            .window = window.?,
+            .renderer = renderer.?,
+            .gb_video = .init(renderer.?, video_memory),
+        };
     }
 
     pub fn deinit(self: *Renderer) void {
@@ -78,8 +74,7 @@ const App = struct {
 
         // SDL VIDEO INIT
 
-        self.rd = Renderer.init(&MEM_VIDEO) catch |e|
-            std.debug.panic("initializing RenderData failed: {s}", .{@errorName(e)});
+        self.rd = Renderer.init(&MEM_VIDEO) catch |e| panic("initializing RenderData failed: {t}", .{e});
 
         // APP
 
@@ -144,8 +139,9 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
     SDLEP(c.SDL_RenderClear(rd.renderer));
-    SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0xFF, 0xFF, 0xFF, 0xFF));
-    SDLEP(c.SDL_RenderTexture(app.rd.renderer, app.rd.gb_video.texture_screen, null, null));
+    rd.gb_video.draw_screen(rd.renderer, 0, 0, 6);
+    rd.gb_video.draw_tiles(rd.renderer, 0, 0, 1);
+    rd.gb_video.draw_tilemaps(rd.renderer, 0, 192, 1);
     SDLEP(c.SDL_RenderPresent(rd.renderer));
 
     return c.SDL_APP_CONTINUE;

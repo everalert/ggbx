@@ -37,7 +37,7 @@ BGP: u8,
 OBP0: u8,
 OBP1: u8,
 
-const COLOR_MAP = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
+pub const COLOR_MAP = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
 
 const LineState = enum { OAMSearch, PixelTransfer, HBlank, VBlank };
 
