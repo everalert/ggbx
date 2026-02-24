@@ -69,7 +69,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-06",    ".testing/singlestep/v1/06.json" }, // LD B, u8
     .{ "test-singlestep-07",    ".testing/singlestep/v1/07.json" }, // RLCA
     .{ "test-singlestep-08",    ".testing/singlestep/v1/08.json" }, // LD (u16), SP
-    //.{ "test-singlestep-09",    ".testing/singlestep/v1/09.json" }, // ADD HL, BC
+    .{ "test-singlestep-09",    ".testing/singlestep/v1/09.json" }, // ADD HL, BC
     .{ "test-singlestep-0a",    ".testing/singlestep/v1/0a.json" }, // LD A, (BC)
     .{ "test-singlestep-0b",    ".testing/singlestep/v1/0b.json" }, // DEC BC
     .{ "test-singlestep-0c",    ".testing/singlestep/v1/0c.json" }, // INC C
@@ -85,7 +85,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-16",    ".testing/singlestep/v1/16.json" }, // LD D, u8
     .{ "test-singlestep-17",    ".testing/singlestep/v1/17.json" }, // RLA
     .{ "test-singlestep-18",    ".testing/singlestep/v1/18.json" }, // JR i8
-    //.{ "test-singlestep-19",    ".testing/singlestep/v1/19.json" }, // ADD HL, DE
+    .{ "test-singlestep-19",    ".testing/singlestep/v1/19.json" }, // ADD HL, DE
     .{ "test-singlestep-1a",    ".testing/singlestep/v1/1a.json" }, // LD A, (DE)
     .{ "test-singlestep-1b",    ".testing/singlestep/v1/1b.json" }, // DEC DE
     .{ "test-singlestep-1c",    ".testing/singlestep/v1/1c.json" }, // INC E
@@ -101,7 +101,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-26",    ".testing/singlestep/v1/26.json" }, // LD H, u8
     .{ "test-singlestep-27",    ".testing/singlestep/v1/27.json" }, // DAA
     .{ "test-singlestep-28",    ".testing/singlestep/v1/28.json" }, // JR Z, i8
-    //.{ "test-singlestep-29",    ".testing/singlestep/v1/29.json" }, // ADD HL, HL
+    .{ "test-singlestep-29",    ".testing/singlestep/v1/29.json" }, // ADD HL, HL
     .{ "test-singlestep-2a",    ".testing/singlestep/v1/2a.json" }, // LD A, (HL+)
     .{ "test-singlestep-2b",    ".testing/singlestep/v1/2b.json" }, // DEC HL
     .{ "test-singlestep-2c",    ".testing/singlestep/v1/2c.json" }, // INC L
@@ -117,7 +117,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-36",    ".testing/singlestep/v1/36.json" }, // LD (HL), u8
     .{ "test-singlestep-37",    ".testing/singlestep/v1/37.json" }, // SCF
     .{ "test-singlestep-38",    ".testing/singlestep/v1/38.json" }, // JR C, i8
-    //.{ "test-singlestep-39",    ".testing/singlestep/v1/39.json" }, // ADD HL, SP
+    .{ "test-singlestep-39",    ".testing/singlestep/v1/39.json" }, // ADD HL, SP
     .{ "test-singlestep-3a",    ".testing/singlestep/v1/3a.json" }, // LD A, (HL-)
     .{ "test-singlestep-3b",    ".testing/singlestep/v1/3b.json" }, // DEC SP
     .{ "test-singlestep-3c",    ".testing/singlestep/v1/3c.json" }, // INC A

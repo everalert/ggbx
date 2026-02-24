@@ -13,7 +13,7 @@ operand2: Operand,
 pub const Opcode = enum(u8) { 
     RLC, RRC, RL, RR, SLA, SRA, SWAP, SRL, 
     RLCA, RRCA, RLA, RRA, DAA, CPL, SCF, CCF, BIT, RES, SET, 
-    ADD, ADC, SUB, SBC, AND, XOR, OR, CP, INC, DEC, 
+    ADD, ADD_R16, ADD_R16e, ADC, SUB, SBC, AND, XOR, OR, CP, INC, DEC, 
     NOP, STOP, HALT, PREFIX, DI, EI, 
     CALL, JP, JR, RET, RETI, RST, 
     LD, PUSH, POP, 
@@ -113,7 +113,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
             },
             1 => switch (XPQZ.q) {
                 0 => .two(.LD, .kv(.RP1, XPQZ.p), .k(.IMM16)),
-                1 => .two(.ADD, .kv(.RP1, @intFromEnum(RP1.HL)), .kv(.RP1, XPQZ.p)),
+                1 => .two(.ADD_R16, .kv(.RP1, @intFromEnum(RP1.HL)), .kv(.RP1, XPQZ.p)),
             },
             2 => switch (XPQZ.q) {
                 0 => .two(.LD, .kv(.RP3, XPQZ.p), .kv(.R, @intFromEnum(R.A))),
@@ -134,6 +134,7 @@ pub fn decode(data: u8, prev: u8) Instruction {
             0 => switch (XYZ.y) {
                 0...3 => .one(.RET, .kv(.CC, XYZ.y)),
                 4 => .two(.LD, .k(.FF00i_IMM8), .kv(.R, @intFromEnum(R.A))),
+                5 => .two(.ADD_R16e, .kv(.RP1, @intFromEnum(RP1.HL)), .k(.IMM8)),
                 6 => .two(.LD, .kv(.R, @intFromEnum(R.A)), .k(.FF00i_IMM8)),
                 else => panic("opcode not implemented: {X:0>2}", .{data}), // FIXME: impl
             },

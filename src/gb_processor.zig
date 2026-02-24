@@ -151,6 +151,31 @@ pub fn tick(self: *Processor) !void {
                 self.PC = @bitCast(pc);
             }
         },
+        .ADD_R16 => { // ADD HL, rr
+            assert(inst.operand1.kind.bus_size() == 2);
+            assert(inst.operand2.kind.bus_size() == 2);
+            const value_p = self.operand_read(inst.operand1);
+            const value_n = self.operand_read(inst.operand2);
+            const value = value_p +% value_n;
+            self.operand_write(inst.operand1, value);
+            const flags = self.F();
+            flags.N = false;
+            flags.H = (value & 0xFFF) < (value_p & 0xFFF);
+            flags.C = value < value_p;
+        },
+        //.ADD_R16e => { // ADD SP, e
+        //    assert(inst.operand1.kind.bus_size() == 2);
+        //    assert(inst.operand2.kind.bus_size() == 1);
+        //    const value_p = self.operand_read(inst.operand1);
+        //    const value_n = self.operand_read(inst.operand2);
+        //    const value = value_p +% value_n;
+        //    self.operand_write(inst.operand1, @bitCast(value));
+        //    const flags = self.F();
+        //    flags.Z = false;
+        //    flags.N = false;
+        //    flags.H = (value & 0xF) < (value_p & 0xF);
+        //    flags.C = (value & 0xFF) < (value_p & 0xFF);
+        //},
         .ADD => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
