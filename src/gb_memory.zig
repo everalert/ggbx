@@ -75,7 +75,8 @@ pub const StandardMemory = struct {
             // "not usable" memory
             0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
-            0xFF00...0xFF3F => &self.IOREG[addr & 0xFF],
+            0xFF00 => null, // TODO: impl joypad
+            0xFF01...0xFF3F => &self.IOREG[addr & 0xFF],
             0xFF40 => &self.PPU.LCDC,
             0xFF41 => &self.PPU.STAT,
             0xFF42 => &self.PPU.SCY,
@@ -88,9 +89,7 @@ pub const StandardMemory = struct {
             0xFF49 => &self.PPU.OBP1,
             0xFF4A => &self.PPU.WY,
             0xFF4B => &self.PPU.WX,
-            0xFF4C...0xFF4F => &self.IOREG[addr & 0xFF],
-            0xFF50 => null, // TODO: impl joypad
-            0xFF51...0xFFFF => &self.IOREG[addr & 0xFF],
+            0xFF4C...0xFFFF => &self.IOREG[addr & 0xFF],
             else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
         };
     }
