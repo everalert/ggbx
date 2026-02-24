@@ -74,6 +74,7 @@ const PixelFifo = struct {
 
 pub const VTable = struct {
     put_pixel: *const fn (ppu: *PPU, x: u8, y: u8, rgb: u24) void,
+    send_irq_vblank: *const fn (ppu: *PPU) void,
     cb_hblank: *const fn (ppu: *PPU) void,
     cb_vblank: *const fn (ppu: *PPU) void,
     cb_pixel_transfer: *const fn (ppu: *PPU) void,
@@ -81,6 +82,7 @@ pub const VTable = struct {
 
     pub const NullVtbl: VTable = .{
         .put_pixel = null_put_pixel,
+        .send_irq_vblank = null_cb,
         .cb_hblank = null_cb,
         .cb_vblank = null_cb,
         .cb_pixel_transfer = null_cb,
@@ -164,6 +166,7 @@ inline fn line_transition_hblank(self: *PPU) LineState {
 }
 
 inline fn line_transition_vblank(self: *PPU) LineState {
+    self.vtbl.send_irq_vblank(self);
     self.vtbl.cb_vblank(self);
     return .VBlank;
 }

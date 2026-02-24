@@ -87,6 +87,23 @@ inline fn F(self: *Processor) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
+// TODO: delay setting IME=true until m-cycle after EI instruction (but not when disabling with DI)
+// TODO: unset HALT state too
+fn interrupt_handle(self: *Processor) void {
+    const int_flag = self.memory.read(0xFF0F) & 0x1F;
+    const possible_interrupts = int_flag & self.IE;
+    if (self.PrefixLatched or !self.IME or possible_interrupts == 0) return;
+
+    const interrupt: u3 = @truncate(@ctz(possible_interrupts)); // interrupt priority is in lsb order
+    self.memory.write(0xFF0F, int_flag & ~(@as(u8, 1) << interrupt)); // unset IF for interrupt
+    self.write_sp(@truncate(self.PC >> 8)); // PUSH PC
+    self.write_sp(@truncate(self.PC));
+    self.PC = 0x40 + @as(u16, 8) * interrupt; // CALL interrupt
+
+    self.mcycle_queue += 5; // 2 NOPs + 2 SP writes + PC write
+    self.IME = false;
+}
+
 // t-cycle tick
 pub fn tick(self: *Processor) !void {
     defer self.ppu.tick();
@@ -500,11 +517,20 @@ pub fn tick(self: *Processor) !void {
             // FIXME: there's probably more to this, gbctr doesn't go into detail though
             self.IME = false;
         },
+        .RETI => {
+            self.IME = true;
+            const lsb = self.read_sp();
+            const msb = self.read_sp();
+            self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
+            self.mcycle_queue += 4;
+        },
         .PREFIX => {},
         .NOP => {},
         .NOIMPL => panic("instruction not implemented\n{f}\n{f}\n", .{ inst, self }),
         else => continue :op .NOIMPL,
     }
+
+    self.interrupt_handle();
 }
 
 pub inline fn read_pc(self: *Processor) u8 {
@@ -680,8 +706,8 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
 pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.print("CPU(", .{});
     try writer.print(
-        "IR:{X:0>2} IE:{X:0>2} PC:{X:0>4} SP:{X:0>4}",
-        .{ self.IR, self.IE, self.PC, self.SP },
+        "IR:{X:0>2} IE:{X:0>2} PC:{X:0>4} SP:{X:0>4} IME:{d}",
+        .{ self.IR, self.IE, self.PC, self.SP, @intFromBool(self.IME) },
     );
     try writer.print(
         " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",

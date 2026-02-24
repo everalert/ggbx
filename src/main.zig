@@ -29,7 +29,7 @@ const Renderer = struct {
 
     gb_video: Video,
 
-    pub fn init(video_memory: []u8) !Renderer {
+    pub fn init(video_memory: []u8, memory: *Memory) !Renderer {
         var window: ?*c.SDL_Window = undefined;
         var renderer: ?*c.SDL_Renderer = undefined;
 
@@ -43,7 +43,7 @@ const Renderer = struct {
         return Renderer{
             .window = window.?,
             .renderer = renderer.?,
-            .gb_video = .init(renderer.?, video_memory),
+            .gb_video = .init(renderer.?, video_memory, memory),
         };
     }
 
@@ -74,12 +74,13 @@ const App = struct {
 
         // SDL VIDEO INIT
 
-        self.rd = Renderer.init(&MEM_VIDEO) catch |e| panic("initializing RenderData failed: {t}", .{e});
+        self.rd = Renderer.init(&MEM_VIDEO, &self.gb_memory.memory) catch |e|
+            panic("initializing RenderData failed: {t}", .{e});
 
         // APP
 
         @memcpy(&ROM, GAME);
-        self.gb_memory = .init(&ROM, &WRAM, &self.rd.gb_video.ppu, BOOT);
+        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &ROM, &WRAM, BOOT);
         self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_video.ppu);
 
         self.step = true;

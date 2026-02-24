@@ -275,7 +275,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-d6",    ".testing/singlestep/v1/d6.json" }, // SUB A, u8
     .{ "test-singlestep-d7",    ".testing/singlestep/v1/d7.json" }, // RST 0x10
     .{ "test-singlestep-d8",    ".testing/singlestep/v1/d8.json" }, // RET C
-    //.{ "test-singlestep-d9",    ".testing/singlestep/v1/d9.json" }, // RETI
+    .{ "test-singlestep-d9",    ".testing/singlestep/v1/d9.json" }, // RETI
     .{ "test-singlestep-da",    ".testing/singlestep/v1/da.json" }, // JP C, u16
     .{ "test-singlestep-dc",    ".testing/singlestep/v1/dc.json" }, // CALL C, u16
     //.{ "test-singlestep-de",    ".testing/singlestep/v1/de.json" }, // SBC A, u8

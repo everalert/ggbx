@@ -8,6 +8,7 @@ const panic = std.debug.panic;
 const assert = std.debug.assert;
 
 const PPU = @import("gb_ppu.zig");
+const Processor = @import("gb_processor.zig");
 
 vtbl: *const VTable,
 
@@ -19,32 +20,76 @@ pub inline fn write(self: *Memory, addr: u16, value: u8) void {
     self.vtbl.write(self, addr, value);
 }
 
+pub fn send_irq_vblank(self: *Memory) void {
+    self.send_irq(0);
+}
+
+pub fn send_irq_stat(self: *Memory) void {
+    self.send_irq(1);
+}
+
+pub fn send_irq_timer(self: *Memory) void {
+    self.send_irq(2);
+}
+
+pub fn send_irq_serial(self: *Memory) void {
+    self.send_irq(3);
+}
+
+pub fn send_irq_joypad(self: *Memory) void {
+    self.send_irq(4);
+}
+
+inline fn send_irq(self: *Memory, index: u3) void {
+    assert(index < 5);
+    const int_flag = self.read(0xFF0F);
+    self.write(0xFF0F, int_flag | (@as(u8, 1) << index));
+}
+
 pub const VTable = struct {
     read: *const fn (m: *Memory, addr: u16) u8,
     write: *const fn (m: *Memory, addr: u16, value: u8) void,
+
+    pub const NullVtbl = VTable{
+        .read = null_read,
+        .write = null_write,
+    };
+
+    fn null_read(_: *Memory, _: u16) u8 {
+        return 0xFF;
+    }
+
+    fn null_write(_: *Memory, _: u16, _: u8) void {}
 };
 
+pub const NullMemory = Memory{ .vtbl = &VTable.NullVtbl };
+
+//------------------------------------------------------------------------------
+
 pub const StandardMemory = struct {
+    memory: Memory,
+
+    CPU: *Processor,
+    PPU: *PPU,
     ROM: []u8,
     WRAM: []u8,
-    PPU: *PPU,
     BOOT: [0x100]u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
-    memory: Memory,
 
     const vtbl: VTable = .{
         .read = StandardMemory.read,
         .write = StandardMemory.write,
     };
 
-    pub fn init(rom: []u8, wram: []u8, ppu: *PPU, bootrom: []const u8) StandardMemory {
+    pub fn init(cpu: *Processor, ppu: *PPU, rom: []u8, wram: []u8, bootrom: []const u8) StandardMemory {
         assert(rom.len >= 0x8000);
         assert(wram.len == 0x2000);
         assert(bootrom.len == 0x100);
         var m = std.mem.zeroInit(StandardMemory, .{
+            .PPU = ppu,
+            .CPU = cpu,
             .ROM = rom,
             .WRAM = wram,
-            .PPU = ppu,
             .memory = .{ .vtbl = &vtbl },
         });
         @memcpy(&m.BOOT, bootrom);
@@ -89,7 +134,8 @@ pub const StandardMemory = struct {
             0xFF49 => &self.PPU.OBP1,
             0xFF4A => &self.PPU.WY,
             0xFF4B => &self.PPU.WX,
-            0xFF4C...0xFFFF => &self.IOREG[addr & 0xFF],
+            0xFF4C...0xFFFE => &self.IOREG[addr & 0xFF],
+            0xFFFF => &self.CPU.IE, // FIXME: confirm this is actually correct
             else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
         };
     }
@@ -104,6 +150,8 @@ pub const StandardMemory = struct {
         return if (self.map(addr)) |p| p.* else 0xFF;
     }
 };
+
+//------------------------------------------------------------------------------
 
 pub const FlatMemory = struct {
     RAM: []u8,

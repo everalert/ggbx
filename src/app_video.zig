@@ -11,8 +11,11 @@ const SDLEP = @import("c.zig").SDLEP;
 const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 
 const PPU = @import("gb_ppu.zig");
+const Memory = @import("gb_memory.zig");
 
 ppu: PPU,
+memory: *Memory,
+
 texture_screen: *c.SDL_Texture,
 texture_vram_tiles: *c.SDL_Texture,
 texture_vram_maps: *c.SDL_Texture,
@@ -44,8 +47,8 @@ const END_FRAMEBUFFER_VRAM_TILES = OFF_FRAMEBUFFER_VRAM_TILES + SIZE_FRAMEBUFFER
 const END_FRAMEBUFFER_VRAM_MAPS = OFF_FRAMEBUFFER_VRAM_MAPS + SIZE_FRAMEBUFFER_VRAM_MAPS;
 
 /// caller must manage input resources and keep them alive while Video is in use
-pub fn init(renderer: *c.SDL_Renderer, memory: []u8) Video {
-    assert(memory.len == SIZE_MEMORY);
+pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
+    assert(buffer.len == SIZE_MEMORY);
 
     const screen = SDLEP(c.SDL_CreateTexture(renderer, PIXELFORMAT, c.SDL_TEXTUREACCESS_STREAMING, 160, 144));
     SDLEP(c.SDL_SetTextureScaleMode(screen, c.SDL_SCALEMODE_PIXELART));
@@ -55,13 +58,14 @@ pub fn init(renderer: *c.SDL_Renderer, memory: []u8) Video {
     SDLEP(c.SDL_SetTextureScaleMode(maps, c.SDL_SCALEMODE_PIXELART));
 
     return Video{
-        .ppu = .init(memory[OFF_VRAM..END_VRAM], memory[OFF_OAM..END_OAM], &PPUVTable),
+        .ppu = .init(buffer[OFF_VRAM..END_VRAM], buffer[OFF_OAM..END_OAM], &PPUVTable),
+        .memory = memory,
         .texture_screen = screen,
         .texture_vram_tiles = tiles,
         .texture_vram_maps = maps,
-        .framebuffer_screen = memory[OFF_FRAMEBUFFER_SCREEN..END_FRAMEBUFFER_SCREEN],
-        .framebuffer_vram_tiles = memory[OFF_FRAMEBUFFER_VRAM_TILES..END_FRAMEBUFFER_VRAM_TILES],
-        .framebuffer_vram_maps = memory[OFF_FRAMEBUFFER_VRAM_MAPS..END_FRAMEBUFFER_VRAM_MAPS],
+        .framebuffer_screen = buffer[OFF_FRAMEBUFFER_SCREEN..END_FRAMEBUFFER_SCREEN],
+        .framebuffer_vram_tiles = buffer[OFF_FRAMEBUFFER_VRAM_TILES..END_FRAMEBUFFER_VRAM_TILES],
+        .framebuffer_vram_maps = buffer[OFF_FRAMEBUFFER_VRAM_MAPS..END_FRAMEBUFFER_VRAM_MAPS],
     };
 }
 
@@ -154,6 +158,7 @@ inline fn framebuffer_to_texture(fb: []u8, t: *c.SDL_Texture) void {
 
 const PPUVTable = PPU.VTable{
     .put_pixel = ppu_put_pixel,
+    .send_irq_vblank = ppu_send_irq_vblank,
     .cb_vblank = ppu_cb_vblank,
     .cb_hblank = PPU.VTable.null_cb,
     .cb_oam_search = PPU.VTable.null_cb,
@@ -164,6 +169,14 @@ fn ppu_put_pixel(ppu: *PPU, x: u8, y: u8, rgb: u24) void {
     const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
     const i = (@as(u16, y) * 160 + x);
     std.mem.bytesAsSlice(u32, self.framebuffer_screen)[i] = (@as(u32, rgb) << 8) | 0x000000FF;
+}
+
+// FIXME: we shouldn't have to "glue" this here; it would just be copypasted to
+//  all implementations and could be easy to forget. this is only here because
+//  of temp arch difficulties
+fn ppu_send_irq_vblank(ppu: *PPU) void {
+    const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
+    self.memory.send_irq_vblank();
 }
 
 fn ppu_cb_vblank(ppu: *PPU) void {
