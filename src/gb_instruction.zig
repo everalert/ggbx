@@ -91,11 +91,11 @@ inline fn two(opcode: Opcode, op1: Operand, op2: Operand) Instruction {
 // NOTE: this could probably be modeled after the GB more directly by translating
 //  the decoding hardware stages into bit ops, see gekkio tweets/website:
 //  https://gekkio.fi/blog/2022/8-years-of-game-boy-tweets/
-pub fn decode(data: u8, prev: u8) Instruction {
+pub fn decode(data: u8, prefix_latched: bool) Instruction {
     const XYZ = @as(packed struct(u8) { z: u3, y: u3, x: u2 }, @bitCast(data));
     const XPQZ = @as(packed struct(u8) { z: u3, q: u1, p: u2, x: u2 }, @bitCast(data));
 
-    if (prev == 0xCB) return switch (XYZ.x) {
+    if (prefix_latched) return switch (XYZ.x) {
         0 => .one(ROTMap[XYZ.y], .kv(.R, XYZ.z)),
         1 => .two(.BIT, .kv(.Value, XYZ.y), .kv(.R, XYZ.z)),
         2 => .two(.RES, .kv(.Value, XYZ.y), .kv(.R, XYZ.z)),
@@ -187,6 +187,6 @@ pub fn format(self: Instruction, writer: *std.Io.Writer) std.Io.Writer.Error!voi
 }
 
 test {
-    std.log.info("{f}", .{Instruction.decode(0x80, 0x00)}); // ADD A, B
-    std.log.info("{f}", .{Instruction.decode(0x14, 0xCB)}); // RL H
+    std.log.info("{f}", .{Instruction.decode(0x80, false)}); // ADD A, B
+    std.log.info("{f}", .{Instruction.decode(0x14, true)}); // RL H
 }

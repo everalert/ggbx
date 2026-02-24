@@ -18,7 +18,9 @@ IE: u8,
 R: [8]u8, // B C D E H L F A; ordered specifically for instruction compatibility
 PC: u16,
 SP: u16,
-IME: u8,
+
+IME: bool,
+PrefixLatched: bool,
 
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
@@ -93,7 +95,8 @@ pub fn tick(self: *Processor) !void {
     if (self.ClockCycle % 4 != 0 or self.mcycle_queue > 0) return;
 
     const inst_data = self.read_pc();
-    const inst: Instruction = .decode(inst_data, self.IR);
+    const inst: Instruction = .decode(inst_data, self.PrefixLatched);
+    self.PrefixLatched = inst.opcode == .PREFIX;
     self.IR = inst_data;
 
     op: switch (inst.opcode) {
@@ -491,11 +494,11 @@ pub fn tick(self: *Processor) !void {
             self.operand_write(inst.operand2, value | mask);
         },
         .EI => {
-            self.IME = 1;
+            self.IME = true;
         },
         .DI => {
             // FIXME: there's probably more to this, gbctr doesn't go into detail though
-            self.IME = 0;
+            self.IME = false;
         },
         .PREFIX => {},
         .NOP => {},
