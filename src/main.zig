@@ -14,7 +14,7 @@ const PPU = @import("gb_ppu.zig");
 const Video = @import("app_video.zig");
 
 const BOOT = @embedFile("boot-dmg");
-const GAME = @embedFile("game-tetris");
+const GAME = @embedFile("game-dmg-acid2");
 var ROM = @as([0x8000]u8, @splat(0xFF)); // "empty" ROM (no cart) returns 1 bits on real hardware
 var WRAM = std.mem.zeroes([0x2000]u8);
 var MEM_VIDEO = std.mem.zeroes([Video.SIZE_MEMORY]u8);
@@ -62,7 +62,9 @@ const App = struct {
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
 
-    step: bool,
+    debug_step_enabled: bool,
+    debug_step_once: bool,
+    debug_show_vram: bool,
 
     pub fn init(self: *App) void {
         c.SDL_SetMainReady();
@@ -83,7 +85,9 @@ const App = struct {
         self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &ROM, &WRAM, BOOT);
         self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_video.ppu);
 
-        self.step = true;
+        self.debug_step_enabled = false;
+        self.debug_step_once = false;
+        self.debug_show_vram = false;
     }
 
     pub fn deinit(self: *App) void {
@@ -115,8 +119,15 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             return c.SDL_APP_SUCCESS;
         },
         c.SDL_EVENT_KEY_DOWN => {
-            if (event.key.scancode == c.SDL_SCANCODE_RETURN)
-                app.step = true;
+            switch (event.key.scancode) {
+                c.SDL_SCANCODE_SPACE => {
+                    app.debug_step_enabled = true;
+                    app.debug_step_once = true;
+                },
+                c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
+                c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
+                else => {},
+            }
         },
         else => {},
     }
@@ -126,25 +137,28 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
 pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     const rd = &app.rd;
 
-    // NOTE: frame advance helper for debugging
-    //if (!app.step) return c.SDL_APP_CONTINUE;
-    //app.step = false;
-
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
 
-    // 70224 t-cycles per screen refresh
-    // 4194304 t-cycles per second
-    // = 59.7275005696 FPS
-    for (0..70224) |_| try app.gb_cpu.tick();
-
     SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
     SDLEP(c.SDL_RenderClear(rd.renderer));
-    rd.gb_video.draw_screen(rd.renderer, 0, 0, 6);
-    rd.gb_video.draw_tiles(rd.renderer, 0, 0, 1);
-    rd.gb_video.draw_tilemaps(rd.renderer, 0, 192, 1);
-    SDLEP(c.SDL_RenderPresent(rd.renderer));
 
+    // NOTE: frame advance helper for debugging
+    if (!app.debug_step_enabled or app.debug_step_once) {
+        // 70224 t-cycles per screen refresh
+        // 4194304 t-cycles per second
+        // = 59.7275005696 FPS
+        for (0..70224) |_| try app.gb_cpu.tick();
+    }
+    app.debug_step_once = false;
+
+    rd.gb_video.draw_screen(rd.renderer, 0, 0, 6);
+    if (app.debug_show_vram) {
+        rd.gb_video.draw_tiles(rd.renderer, 0, 0, 1);
+        rd.gb_video.draw_tilemaps(rd.renderer, 0, 192, 1);
+    }
+
+    SDLEP(c.SDL_RenderPresent(rd.renderer));
     return c.SDL_APP_CONTINUE;
 }
 

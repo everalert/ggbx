@@ -52,10 +52,23 @@ pub const ROM_MAP_BOOT = [_]EmbedMap{
 /// no help on finding game roms, sorry
 pub const ROM_MAP_GAME = [_]EmbedMap{
     .{ "game-tetris",          ".games/Tetris (Japan) (En).gb" }, // checksum: 63F9407D
+    .{ "game-mario",           ".games/Super Mario Land (World).gb" }, // checksum: 90776841
+    .{ "game-drmario",         ".games/Dr. Mario (World).gb" }, // checksum: 10C98DD1
+    // temporary embedding of test roms so i can make golden files manually
+    .{ "game-dmg-acid2",       ".testing/suite/dmg-acid2/dmg-acid2.gb" },
 };
 // zig fmt: on
 
+// TODO: some kind of test definition that can be used to setup the right gameboy
+// configuration wrt CPU version etc.
 // zig fmt: off
+/// https://github.com/c-sp/game-boy-test-roms
+/// currently using 7.0 release
+pub const TEST_MAP_SUITE = [_]EmbedMap{
+    //.{ "test-suite-dmg-acid2",    ".testing/suite/dmg-acid2/dmg-acid2.gb" },
+};
+// zig fmt: on
+
 /// https://github.com/SingleStepTests/sm83
 /// currently using repo at commit f9c30210245dd691661db39f5ace022c465ecc2f
 pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
