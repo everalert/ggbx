@@ -10,12 +10,14 @@ const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 const Processor = @import("gb_processor.zig");
 const Memory = @import("gb_memory.zig");
 const PPU = @import("gb_ppu.zig");
+const Cart = @import("gb_cart.zig");
 
 const Video = @import("app_video.zig");
 
 const BOOT = @embedFile("boot-dmg");
 const GAME = @embedFile("game-dmg-acid2");
 var ROM = @as([0x8000]u8, @splat(0xFF)); // "empty" ROM (no cart) returns 1 bits on real hardware
+var ERAM = std.mem.zeroes([0]u8);
 var WRAM = std.mem.zeroes([0x2000]u8);
 var MEM_VIDEO = std.mem.zeroes([Video.SIZE_MEMORY]u8);
 
@@ -61,6 +63,7 @@ const App = struct {
 
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
+    gb_cart: Cart, // TODO: relocate
 
     debug_step_enabled: bool,
     debug_step_once: bool,
@@ -81,8 +84,8 @@ const App = struct {
 
         // APP
 
-        @memcpy(&ROM, GAME);
-        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &ROM, &WRAM, BOOT);
+        self.gb_cart = .init(GAME, &ERAM, &.{});
+        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_cart, &WRAM, BOOT);
         self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_video.ppu);
 
         self.debug_step_enabled = false;

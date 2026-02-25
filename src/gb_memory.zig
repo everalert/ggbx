@@ -7,8 +7,9 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
-const PPU = @import("gb_ppu.zig");
 const Processor = @import("gb_processor.zig");
+const PPU = @import("gb_ppu.zig");
+const Cart = @import("gb_cart.zig");
 
 vtbl: *const VTable,
 
@@ -66,47 +67,95 @@ pub const NullMemory = Memory{ .vtbl = &VTable.NullVtbl };
 
 //------------------------------------------------------------------------------
 
+pub const BusIO = struct {
+    vtbl: *const BusIOVTable,
+
+    pub const BusIOVTable = struct {
+        read: *const fn (m: *BusIO, addr: u16) u8,
+        write: *const fn (m: *BusIO, addr: u16, value: u8) void,
+    };
+};
+
 pub const StandardMemory = struct {
     memory: Memory,
+    bus: BusIO,
 
     CPU: *Processor,
     PPU: *PPU,
-    ROM: []u8,
+    Cart: *Cart,
     WRAM: []u8,
-    BOOT: [0x100]u8,
+    BOOT: []const u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
 
-    const vtbl: VTable = .{
+    pub fn init(cpu: *Processor, ppu: *PPU, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
+        assert(wram.len == 0x2000);
+        assert(boot.len == 0x100);
+        return std.mem.zeroInit(StandardMemory, .{
+            .CPU = cpu,
+            .PPU = ppu,
+            .Cart = cart,
+            .WRAM = wram,
+            .BOOT = boot,
+            .IOREG = std.mem.zeroes([0x100]u8),
+            .memory = .{ .vtbl = &MemoryVtbl },
+            .bus = .{ .vtbl = &FallbackBusIOVtbl },
+        });
+    }
+
+    const MemoryVtbl: VTable = .{
         .read = StandardMemory.read,
         .write = StandardMemory.write,
     };
 
-    pub fn init(cpu: *Processor, ppu: *PPU, rom: []u8, wram: []u8, bootrom: []const u8) StandardMemory {
-        assert(rom.len >= 0x8000);
-        assert(wram.len == 0x2000);
-        assert(bootrom.len == 0x100);
-        var m = std.mem.zeroInit(StandardMemory, .{
-            .PPU = ppu,
-            .CPU = cpu,
-            .ROM = rom,
-            .WRAM = wram,
-            .memory = .{ .vtbl = &vtbl },
-        });
-        @memcpy(&m.BOOT, bootrom);
-        @memset(&m.IOREG, 0);
-        return m;
+    fn read(m: *Memory, addr: u16) u8 {
+        const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
+        return if (self.map(addr)) |bus| bus.vtbl.read(bus, addr) else 0xFF;
+    }
+
+    fn write(m: *Memory, addr: u16, value: u8) void {
+        const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
+        return if (self.map(addr)) |bus| bus.vtbl.write(bus, addr, value);
+    }
+
+    // NOTE: component-owned bus handlers are responsible for converting the
+    //  address to the local range
+    inline fn map(self: *StandardMemory, addr: u16) ?*BusIO {
+        return switch (addr) {
+            0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.Cart.bus else &self.bus,
+            0x0100...0x7FFF => &self.Cart.bus,
+            else => &self.bus,
+        };
+    }
+
+    // NOTE: fallback/internal_* now used only in interim while converting usage
+    //  to component-owned memory bus handlers; this should eventually morph into
+    //  the handler for "motherboard-owned" stuff
+
+    const FallbackBusIOVtbl: BusIO.BusIOVTable = .{
+        .read = StandardMemory.internal_read,
+        .write = StandardMemory.internal_write,
+    };
+
+    fn internal_read(b: *BusIO, addr: u16) u8 {
+        const self: *StandardMemory = @alignCast(@fieldParentPtr("bus", b));
+
+        if (addr < 0x100) return self.BOOT[addr];
+        return if (self.internal_map(addr)) |p| p.* else 0xFF;
+    }
+
+    fn internal_write(b: *BusIO, addr: u16, value: u8) void {
+        const self: *StandardMemory = @alignCast(@fieldParentPtr("bus", b));
+
+        if (addr < 0x100) return;
+        if (self.internal_map(addr)) |p| p.* = value;
     }
 
     // TODO: really need to ditch this and use read/write callbacks for different
     //  sections, because the behaviour of attempting to read/write depends on
     //  internal state. for example, the ROM should return all 1-bits when there
     //  is no cartridge inserted, which affects how the boot sequence looks
-    inline fn map(self: *StandardMemory, addr: u16) ?*u8 {
+    inline fn internal_map(self: *StandardMemory, addr: u16) ?*u8 {
         return switch (addr) {
-            // ROM/BOOT
-            0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.ROM[addr] else &self.BOOT[addr],
-            0x0100...0x3FFF => &self.ROM[addr],
-            0x4000...0x7FFF => &self.ROM[addr], // TODO: MBC
             // VRAM
             0x8000...0x9FFF => &self.PPU.vram[addr & 0x1FFF], // TODO: use PPU-based accessor
             // External RAM
@@ -135,19 +184,14 @@ pub const StandardMemory = struct {
             0xFF4A => &self.PPU.WY,
             0xFF4B => &self.PPU.WX,
             0xFF4C...0xFFFE => &self.IOREG[addr & 0xFF],
-            0xFFFF => &self.CPU.IE, // FIXME: confirm this is actually correct
+            0xFFFF => &self.CPU.IE, // FIXME: confirm mapping direct to cpu reg is actually correct
+            // implemented elsewhere
+            0x0000...0x00FF, // ROM/BOOT
+            0x0100...0x3FFF, // ROM BANK0
+            0x4000...0x7FFF, // ROM BANKx
+            => panic("memory region fallback mapping illegal ({X:0>4})", .{addr}),
             else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
         };
-    }
-
-    fn write(m: *Memory, addr: u16, value: u8) void {
-        const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
-        if (self.map(addr)) |p| p.* = value;
-    }
-
-    fn read(m: *Memory, addr: u16) u8 {
-        const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
-        return if (self.map(addr)) |p| p.* else 0xFF;
     }
 };
 
