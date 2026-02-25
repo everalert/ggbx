@@ -21,6 +21,7 @@ SP: u16,
 
 IME: bool,
 PrefixLatched: bool,
+Halted: bool,
 
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
@@ -88,7 +89,6 @@ inline fn F(self: *Processor) *Flags {
 }
 
 // TODO: delay setting IME=true until m-cycle after EI instruction (but not when disabling with DI)
-// TODO: unset HALT state too
 fn interrupt_handle(self: *Processor) void {
     const int_flag = self.memory.read(0xFF0F) & 0x1F;
     const possible_interrupts = int_flag & self.IE;
@@ -101,6 +101,7 @@ fn interrupt_handle(self: *Processor) void {
     self.PC = 0x40 + @as(u16, 8) * interrupt; // CALL interrupt
 
     self.mcycle_queue += 5; // 2 NOPs + 2 SP writes + PC write
+    self.Halted = false;
     self.IME = false;
 }
 
@@ -110,6 +111,9 @@ pub fn tick(self: *Processor) !void {
     self.ClockCycle += 1;
     if (self.ClockCycle % 4 == 0) self.mcycle_queue -|= 1;
     if (self.ClockCycle % 4 != 0 or self.mcycle_queue > 0) return;
+
+    self.interrupt_handle();
+    if (self.Halted) return;
 
     const inst_data = self.read_pc();
     const inst: Instruction = .decode(inst_data, self.PrefixLatched);
@@ -524,13 +528,14 @@ pub fn tick(self: *Processor) !void {
             self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
             self.mcycle_queue += 4;
         },
-        .PREFIX => {},
+        .HALT => {
+            self.Halted = true;
+        },
         .NOP => {},
+        .PREFIX => {},
         .NOIMPL => panic("instruction not implemented\n{f}\n{f}\n", .{ inst, self }),
         else => continue :op .NOIMPL,
     }
-
-    self.interrupt_handle();
 }
 
 pub inline fn read_pc(self: *Processor) u8 {
