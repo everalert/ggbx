@@ -106,6 +106,7 @@ pub fn update_tiles(self: *const Video) void {
     framebuffer_to_texture(self.framebuffer_vram_tiles, self.texture_vram_tiles);
 }
 
+// FIXME: rework such that tile resolution takes into account addressing mode
 // FIXME: assumes default ppu mode/settings; account for ppu tilemap config
 pub fn update_tilemaps(self: *const Video) void {
     for (0..32 * 32 * 2) |tile_i| {

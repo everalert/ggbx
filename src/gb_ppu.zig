@@ -221,6 +221,7 @@ inline fn line_transition_pixel_transfer(self: *PPU) Mode {
     self.fetch_clock = 0;
     self.fetch_data = 0;
     self.fetch_tile_x = 0;
+    self.LX = 0;
     self.LX_discard = self.R[R_SCX] % 8;
     self.fifo_bg.reset();
     self.fifo_ob.reset();
@@ -231,7 +232,6 @@ inline fn line_transition_pixel_transfer(self: *PPU) Mode {
 inline fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
-    self.LX = 0;
     self.vtbl.cb_hblank(self);
     return .HBlank;
 }
@@ -253,11 +253,20 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
         (addr >= 0xFF40 and addr < 0xFF4C));
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     return switch (addr) {
-        0x8000...0x9FFF => self.RAM[addr - 0x8000],
-        0xFE00...0xFE9F => self.OAM[addr - 0xFE00],
+        0x8000...0x9FFF => if (self.ram_accessible()) self.RAM[addr - 0x8000] else 0xFF,
+        0xFE00...0xFE9F => if (self.oam_accessible()) self.OAM[addr - 0xFE00] else 0xFF,
         0xFF40 => self.R[addr - 0xFF40],
         0xFF41 => self.stat_read(),
-        0xFF42...0xFF4B => self.R[addr - 0xFF40],
+        0xFF42 => self.R[addr - 0xFF40],
+        0xFF43 => self.R[addr - 0xFF40],
+        0xFF44 => self.R[addr - 0xFF40],
+        0xFF45 => self.R[addr - 0xFF40],
+        0xFF46 => self.R[addr - 0xFF40],
+        0xFF47 => self.R[addr - 0xFF40],
+        0xFF48 => self.R[addr - 0xFF40],
+        0xFF49 => self.R[addr - 0xFF40],
+        0xFF4A => self.R[addr - 0xFF40],
+        0xFF4B => self.R[addr - 0xFF40],
         else => unreachable,
     };
 }
@@ -268,13 +277,38 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
         (addr >= 0xFF40 and addr < 0xFF4C));
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     switch (addr) {
-        0x8000...0x9FFF => self.RAM[addr - 0x8000] = value,
-        0xFE00...0xFE9F => self.OAM[addr - 0xFE00] = value,
+        0x8000...0x9FFF => if (self.ram_accessible()) {
+            self.RAM[addr - 0x8000] = value;
+        },
+        0xFE00...0xFE9F => if (self.oam_accessible()) {
+            self.OAM[addr - 0xFE00] = value;
+        },
         0xFF40 => self.R[addr - 0xFF40] = value,
         0xFF41 => self.stat_write(value),
-        0xFF42...0xFF4B => self.R[addr - 0xFF40] = value,
+        0xFF42 => self.R[addr - 0xFF40] = value,
+        0xFF43 => self.R[addr - 0xFF40] = value,
+        0xFF44 => {}, // LY is read-only
+        0xFF45 => self.R[addr - 0xFF40] = value,
+        0xFF46 => self.R[addr - 0xFF40] = value,
+        0xFF47 => self.R[addr - 0xFF40] = value, // BGP
+        0xFF48 => self.R[addr - 0xFF40] = value,
+        0xFF49 => self.R[addr - 0xFF40] = value,
+        0xFF4A => self.R[addr - 0xFF40] = value,
+        0xFF4B => self.R[addr - 0xFF40] = value,
         else => unreachable,
     }
+}
+
+// FIXME: corrupts video memory, likely timing issue
+inline fn ram_accessible(_: *PPU) bool {
+    return true;
+    //return self.mode != .PixelTransfer;
+}
+
+// FIXME: corrupts video memory, likely timing issue
+inline fn oam_accessible(_: *PPU) bool {
+    return true;
+    //return self.mode != .PixelTransfer and self.mode != .OAMSearch;
 }
 
 //------------------------------------------------------------------------------
@@ -315,7 +349,7 @@ fn fifo_fetch(self: *PPU) void {
         },
         .GetDataH => {
             const offset = self.tile_offset();
-            self.fetch_data |= @as(u16, self.RAM[offset]) << 8;
+            self.fetch_data |= @as(u16, self.RAM[offset + 1]) << 8;
             continue :st .Push; // immediately attempt to push
         },
         .Push => {
@@ -360,9 +394,8 @@ inline fn tilemap_y(self: *const PPU) u8 {
 // NOTE: for now, assuming tilemap1 (0x9800)
 inline fn tilemap_offset(self: *const PPU) u16 {
     //const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
-    //const LCDC3 = lcdc.BTileMap;
-    //const LCDC6 = lcdc.WTileMap;
-    //const base: u16 = 0x1800 + 0x400 * @as(u16, @intFromBool(true));
+    //const use_map2 = if (lcdc.WEnable) lcdc.WTileMap else lcdc.BTileMap;
+    //const base: u16 = 0x1800 + 0x400 * @as(u16, use_map2); // NOTE: works, but not sufficient
     const base: u16 = 0x1800;
 
     //const map_x: u16 = self.R[R_SCX] +% self.fetch_tile_x;

@@ -145,7 +145,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     // FIXME: remove, for testing
     // skip boot sequence for now
-    //while (app.gb_cpu.ClockCycle < 23385028) try app.gb_cpu.tick();
+    while (app.gb_cpu.ClockCycle < 23385028) try app.gb_cpu.tick();
 
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
