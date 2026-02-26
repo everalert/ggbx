@@ -136,8 +136,7 @@ pub fn decode(data: u8, prefix_latched: bool) Instruction {
                 4 => .two(.LD, .k(.FF00i_IMM8), .kv(.R, @intFromEnum(R.A))),
                 5 => .two(.ADD_R16e, .kv(.RP1, @intFromEnum(RP1.SP)), .k(.IMM8)),
                 6 => .two(.LD, .kv(.R, @intFromEnum(R.A)), .k(.FF00i_IMM8)),
-                //7 => .two(.ADD_R16e, .kv(.RP1, @intFromEnum(RP1.HL)), .k(.IMM8)),
-                else => panic("opcode not implemented: {X:0>2}", .{data}), // FIXME: impl
+                7 => .two(.LD, .kv(.RP1, @intFromEnum(RP1.HL)), .kv(.RP1_IMM8, @intFromEnum(RP1.SP))),
             },
             1 => switch (XPQZ.q) {
                 0 => .one(.POP, .kv(.RP2, XPQZ.p)),

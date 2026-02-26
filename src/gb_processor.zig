@@ -125,6 +125,14 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand1.kind.bus_size() == inst.operand2.kind.bus_size());
             const value = self.operand_read(inst.operand2);
             self.operand_write(inst.operand1, value);
+            if (inst.operand2.kind == .RP1_IMM8) {
+                const value_p = self.operand_read(.kv(.RP1, inst.operand2.value));
+                const flags = self.F();
+                flags.Z = false;
+                flags.N = false;
+                flags.H = (value & 0xF) < (value_p & 0xF);
+                flags.C = (value & 0xFF) < (value_p & 0xFF);
+            }
         },
         .CALL => {
             assert(inst.operand1.kind == .CC or inst.operand1.kind == .None);
@@ -619,6 +627,17 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                     .SP => value = self.SP,
                 }
             },
+            .RP1_IMM8 => {
+                self.mcycle_queue += 1;
+                const r: i8 = @bitCast(@as(u8, @truncate(self.operand_read(.k(.IMM8)))));
+                const v: i16 = @bitCast(switch (@as(Instruction.RP1, @enumFromInt(op.value))) {
+                    .BC => self.BCr(),
+                    .DE => self.DEr(),
+                    .HL => self.HLr(),
+                    .SP => self.SP,
+                });
+                value = @bitCast(v + r);
+            },
             .RP2 => {
                 self.mcycle_queue += 1;
                 switch (@as(Instruction.RP2, @enumFromInt(op.value))) {
@@ -628,7 +647,7 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
                     .AF => value = (@as(u16, @intCast(self.R[7])) << 8) | self.R[6],
                 }
             },
-            .IMM16i2, .RP1_IMM8 => panic("operand reader not implemented: {f}", .{op}),
+            .IMM16i2 => panic("operand reader not implemented: {f}", .{op}),
             else => unreachable,
         },
         else => unreachable,

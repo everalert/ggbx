@@ -311,7 +311,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-f5", ".testing/singlestep/v1/f5.json" }, // PUSH AF
     .{ "test-singlestep-f6", ".testing/singlestep/v1/f6.json" }, // OR A, u8
     .{ "test-singlestep-f7", ".testing/singlestep/v1/f7.json" }, // RST 0x30
-    //.{ "test-singlestep-f8",    ".testing/singlestep/v1/f8.json" }, // LD HL, SP+i8
+    .{ "test-singlestep-f8", ".testing/singlestep/v1/f8.json" }, // LD HL, SP+i8
     .{ "test-singlestep-f9", ".testing/singlestep/v1/f9.json" }, // LD SP, HL
     .{ "test-singlestep-fa", ".testing/singlestep/v1/fa.json" }, // LD A, (u16)
     //.{ "test-singlestep-fb",    ".testing/singlestep/v1/fb.json" }, // EI, WARN: adds "ei" field to "final"
