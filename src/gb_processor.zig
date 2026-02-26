@@ -22,6 +22,7 @@ SP: u16,
 IME: bool,
 PrefixLatched: bool,
 Halted: bool,
+Stopped: bool,
 
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
@@ -107,7 +108,15 @@ fn interrupt_handle(self: *Processor) void {
 
 // t-cycle tick
 pub fn tick(self: *Processor) !void {
+    // TODO: move to bus, probably? (since it controls ticking of everything)
+    if (self.Stopped) {
+        if (self.memory.read(0xFF00) & 0x0F == 0b1111) return; // only cancels on input
+        self.Stopped = false;
+    }
+
+    // TODO: move to bus
     defer self.ppu.tick();
+
     self.ClockCycle += 1;
     if (self.ClockCycle % 4 == 0) self.mcycle_queue -|= 1;
     if (self.ClockCycle % 4 != 0 or self.mcycle_queue > 0) return;
@@ -120,7 +129,7 @@ pub fn tick(self: *Processor) !void {
     self.PrefixLatched = inst.opcode == .PREFIX;
     self.IR = inst_data;
 
-    op: switch (inst.opcode) {
+    switch (inst.opcode) {
         .LD => {
             assert(inst.operand1.kind.bus_size() == inst.operand2.kind.bus_size());
             const value = self.operand_read(inst.operand2);
@@ -536,13 +545,15 @@ pub fn tick(self: *Processor) !void {
             self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
             self.mcycle_queue += 4;
         },
+        .STOP => {
+            self.Stopped = true;
+        },
         .HALT => {
             self.Halted = true;
         },
         .NOP => {},
         .PREFIX => {},
-        .NOIMPL => panic("instruction not implemented\n{f}\n{f}\n", .{ inst, self }),
-        else => continue :op .NOIMPL,
+        .NOIMPL => unreachable, // all implemented
     }
 }
 

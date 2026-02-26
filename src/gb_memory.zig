@@ -187,6 +187,7 @@ pub const StandardMemory = struct {
 
 //------------------------------------------------------------------------------
 
+// TODO: move to single-step test runner?
 pub const FlatMemory = struct {
     RAM: []u8,
     memory: Memory,
@@ -199,6 +200,7 @@ pub const FlatMemory = struct {
     pub fn init(ram: []u8) FlatMemory {
         assert(ram.len == 0x10000);
         @memset(ram, 0);
+        ram[0xFF00] = 0xFF; // make sure input isn't always triggering
         return .{
             .RAM = ram,
             .memory = .{ .vtbl = &vtbl },

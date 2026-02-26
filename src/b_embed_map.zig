@@ -89,7 +89,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-0d", ".testing/singlestep/v1/0d.json" }, // DEC C
     .{ "test-singlestep-0e", ".testing/singlestep/v1/0e.json" }, // LD C, u8
     .{ "test-singlestep-0f", ".testing/singlestep/v1/0f.json" }, // RRCA
-    //.{ "test-singlestep-10",    ".testing/singlestep/v1/10.json" }, // STOP
+    .{ "test-singlestep-10", ".testing/singlestep/v1/10.json" }, // STOP
     .{ "test-singlestep-11", ".testing/singlestep/v1/11.json" }, // LD DE, u16
     .{ "test-singlestep-12", ".testing/singlestep/v1/12.json" }, // LD (DE), A
     .{ "test-singlestep-13", ".testing/singlestep/v1/13.json" }, // INC DE
