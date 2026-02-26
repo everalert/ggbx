@@ -51,11 +51,12 @@ pub const ROM_MAP_BOOT = [_]EmbedMap{
 // zig fmt: off
 /// no help on finding game roms, sorry
 pub const ROM_MAP_GAME = [_]EmbedMap{
-    .{ "game-tetris",          ".games/Tetris (Japan) (En).gb" }, // checksum: 63F9407D
-    .{ "game-mario",           ".games/Super Mario Land (World).gb" }, // checksum: 90776841
-    .{ "game-drmario",         ".games/Dr. Mario (World).gb" }, // checksum: 10C98DD1
+    .{ "game-tetris",            ".games/Tetris (Japan) (En).gb" }, // checksum: 63F9407D
+    .{ "game-mario",             ".games/Super Mario Land (World).gb" }, // checksum: 90776841
+    .{ "game-drmario",           ".games/Dr. Mario (World).gb" }, // checksum: 10C98DD1
     // temporary embedding of test roms so i can make golden files manually
-    .{ "game-dmg-acid2",       ".testing/suite/dmg-acid2/dmg-acid2.gb" },
+    .{ "game-dmg-acid2",         ".testing/suite/dmg-acid2/dmg-acid2.gb" },
+    .{ "game-blargg-cpu-instrs", ".testing/suite/blargg/cpu_instrs/cpu_instrs.gb" },
 };
 // zig fmt: on
 
@@ -298,7 +299,7 @@ pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-e5", ".testing/singlestep/v1/e5.json" }, // PUSH HL
     .{ "test-singlestep-e6", ".testing/singlestep/v1/e6.json" }, // AND A, u8
     .{ "test-singlestep-e7", ".testing/singlestep/v1/e7.json" }, // RST 0x20
-    //.{ "test-singlestep-e8",    ".testing/singlestep/v1/e8.json" }, // ADD SP, i8
+    .{ "test-singlestep-e8", ".testing/singlestep/v1/e8.json" }, // ADD SP, i8
     .{ "test-singlestep-e9", ".testing/singlestep/v1/e9.json" }, // JP HL
     .{ "test-singlestep-ea", ".testing/singlestep/v1/ea.json" }, // LD (u16), A
     .{ "test-singlestep-ee", ".testing/singlestep/v1/ee.json" }, // XOR A, u8

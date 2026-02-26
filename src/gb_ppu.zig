@@ -133,6 +133,7 @@ pub const VTable = struct {
     pub const NullVtbl: VTable = .{
         .put_pixel = null_put_pixel,
         .send_irq_vblank = null_cb,
+        .send_irq_stat = null_cb,
         .cb_hblank = null_cb,
         .cb_vblank = null_cb,
         .cb_pixel_transfer = null_cb,

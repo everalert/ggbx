@@ -25,7 +25,7 @@ pub fn init(rom: []const u8, ram: []u8, mbc: *const MemoryBankController) Cart {
 }
 
 pub fn init_auto(rom: []const u8, ram: []u8) Cart {
-    assert(!rom_is_cgb(rom));
+    //assert(!rom_is_cgb(rom)); // NOTE: disabled to allow some multiplat test roms to run
     const mbc, _, _ = rom_cart_type_to_config(rom);
     return Cart{
         .rom = rom,

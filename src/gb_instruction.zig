@@ -134,8 +134,9 @@ pub fn decode(data: u8, prefix_latched: bool) Instruction {
             0 => switch (XYZ.y) {
                 0...3 => .one(.RET, .kv(.CC, XYZ.y)),
                 4 => .two(.LD, .k(.FF00i_IMM8), .kv(.R, @intFromEnum(R.A))),
-                5 => .two(.ADD_R16e, .kv(.RP1, @intFromEnum(RP1.HL)), .k(.IMM8)),
+                5 => .two(.ADD_R16e, .kv(.RP1, @intFromEnum(RP1.SP)), .k(.IMM8)),
                 6 => .two(.LD, .kv(.R, @intFromEnum(R.A)), .k(.FF00i_IMM8)),
+                //7 => .two(.ADD_R16e, .kv(.RP1, @intFromEnum(RP1.HL)), .k(.IMM8)),
                 else => panic("opcode not implemented: {X:0>2}", .{data}), // FIXME: impl
             },
             1 => switch (XPQZ.q) {
