@@ -18,7 +18,7 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-dmg-acid2");
 const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-tetris");
-var ROM = @as([0x8000]u8, @splat(0xFF)); // "empty" ROM (no cart) returns 1 bits on real hardware
+
 var ERAM = std.mem.zeroes([0x8000]u8); // 0x8000 = enough ram for MBC1
 var WRAM = std.mem.zeroes([0x2000]u8);
 var MEM_VIDEO = std.mem.zeroes([Video.SIZE_MEMORY]u8);

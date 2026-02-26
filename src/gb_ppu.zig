@@ -21,13 +21,14 @@ OAM: [0xA0]u8,
 R: [0x0C]u8,
 
 LX: u8,
+LX_discard: u8,
 hclock: u16, // scanline t-cycles, aka 'dots'
 line_state: LineState,
 fetch_state: FetchState,
 fetch_clock: u16,
 fetch_data: u16,
 fetch_tile_id: u16,
-fetch_tile_pixel: u16,
+fetch_tile_x: u16,
 fifo_bg: PixelFifo, // background
 fifo_ob: PixelFifo, // object/sprite
 
@@ -110,13 +111,14 @@ pub fn init(vtbl: *const VTable) PPU {
         .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
         .LX = 0,
+        .LX_discard = 0,
         .hclock = 0,
         .line_state = .OAMSearch,
         .fetch_state = .GetTile,
         .fetch_clock = 0,
         .fetch_data = 0,
         .fetch_tile_id = 0,
-        .fetch_tile_pixel = 0,
+        .fetch_tile_x = 0,
         .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
         .fifo_ob = std.mem.zeroInit(PixelFifo, .{}),
     };
@@ -165,7 +167,7 @@ inline fn line_transition_pixel_transfer(self: *PPU) LineState {
     self.fetch_state = .GetTile;
     self.fetch_clock = 0;
     self.fetch_data = 0;
-    self.fetch_tile_pixel = 0;
+    self.fetch_tile_x = 0;
     self.fifo_bg.reset();
     self.fifo_ob.reset();
     self.vtbl.cb_pixel_transfer(self);
@@ -224,12 +226,12 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
 
 fn fifo_push(self: *PPU) void {
     if (self.fifo_bg.len <= 8) return;
-    defer self.LX += 1;
 
     const pixel: u2 = @truncate(self.fifo_bg.pop_one());
     const ci = (self.R[R_BGP] >> (@as(u3, pixel) * 2)) & 0b11;
 
     self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
+    self.LX += 1;
 }
 
 fn fifo_fetch(self: *PPU) void {
@@ -267,7 +269,7 @@ fn fifo_fetch(self: *PPU) void {
             }
             const pixels: u16 = @truncate(x | (y << 1));
             self.fifo_bg.push_row(pixels);
-            self.fetch_tile_pixel += 1;
+            self.fetch_tile_x += 1;
 
             break :st .GetTile;
         },
@@ -289,8 +291,10 @@ inline fn tilemap_y(self: *const PPU) u16 {
 
 // NOTE: for now, assuming tilemap1 (0x9800)
 inline fn tilemap_offset(self: *const PPU) u16 {
+    if (self.R[R_SCX] > 0) std.log.debug("tilemap_offset  SCX:{d}", .{self.R[R_SCX]});
     const start = self.tilemap_y() / 8 * 32; // 32 tiles per tilemap row
-    return @as(u16, 0x1800) + start + self.fetch_tile_pixel;
+    const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
+    return @as(u16, 0x1800) + start + x_off;
 }
 
 //------------------------------------------------------------------------------
