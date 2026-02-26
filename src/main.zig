@@ -15,8 +15,8 @@ const Cart = @import("gb_cart.zig");
 const Video = @import("app_video.zig");
 
 const BOOT = @embedFile("boot-dmg");
-//const GAME = @embedFile("game-dmg-acid2");
-const GAME = @embedFile("game-mario");
+const GAME = @embedFile("game-dmg-acid2");
+//const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-tetris");
 
 var ERAM = std.mem.zeroes([0x8000]u8); // 0x8000 = enough ram for MBC1

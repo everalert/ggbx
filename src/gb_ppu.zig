@@ -19,11 +19,13 @@ bus: BusIO,
 RAM: [0x2000]u8,
 OAM: [0xA0]u8,
 R: [0x0C]u8,
+Enabled: bool,
 
 LX: u8,
 LX_discard: u8,
 hclock: u16, // scanline t-cycles, aka 'dots'
-line_state: LineState,
+mode: Mode,
+int_stat: bool,
 fetch_state: FetchState,
 fetch_clock: u16,
 fetch_data: u16,
@@ -47,7 +49,7 @@ pub const R_WX = 11;
 
 pub const COLOR_MAP = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
 
-const LineState = enum { OAMSearch, PixelTransfer, HBlank, VBlank };
+const Mode = enum(u2) { HBlank = 0, VBlank = 1, OAMSearch = 2, PixelTransfer = 3 };
 
 const FetchState = enum { GetTile, GetDataL, GetDataH, Push };
 
@@ -80,9 +82,35 @@ const PixelFifo = struct {
     }
 };
 
+const LCDSTAT = packed struct(u8) {
+    _: u1,
+    SelectLYC: bool,
+    SelectMode2: bool,
+    SelectMode1: bool,
+    SelectMode0: bool,
+    LYC: bool,
+    Mode: u2,
+};
+
+fn stat_get(self: *const PPU) LCDSTAT {
+    var stat: LCDSTAT = @bitCast(self.R[R_STAT] & 0b01111000);
+    stat.LYC = self.R[R_LY] == self.R[R_LYC];
+    stat.Mode = @intFromEnum(self.mode) * @intFromBool(self.Enabled);
+    return stat;
+}
+
+inline fn stat_read(self: *const PPU) u8 {
+    return @bitCast(self.stat_get());
+}
+
+fn stat_write(self: *PPU, value: u8) void {
+    self.R[R_STAT] = value & 0b01111000;
+}
+
 pub const VTable = struct {
     put_pixel: *const fn (ppu: *PPU, x: u8, y: u8, rgb: u24) void,
     send_irq_vblank: *const fn (ppu: *PPU) void,
+    send_irq_stat: *const fn (ppu: *PPU) void,
     cb_hblank: *const fn (ppu: *PPU) void,
     cb_vblank: *const fn (ppu: *PPU) void,
     cb_pixel_transfer: *const fn (ppu: *PPU) void,
@@ -108,12 +136,13 @@ pub fn init(vtbl: *const VTable) PPU {
         .R = std.mem.zeroes([0xC]u8),
         .RAM = std.mem.zeroes([0x2000]u8),
         .OAM = std.mem.zeroes([0xA0]u8),
+        .Enabled = true,
         .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
         .LX = 0,
         .LX_discard = 0,
         .hclock = 0,
-        .line_state = .OAMSearch,
+        .mode = .OAMSearch,
         .fetch_state = .GetTile,
         .fetch_clock = 0,
         .fetch_data = 0,
@@ -121,6 +150,7 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_tile_x = 0,
         .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
         .fifo_ob = std.mem.zeroInit(PixelFifo, .{}),
+        .int_stat = false,
     };
 }
 
@@ -132,38 +162,47 @@ pub fn tick(self: *PPU) void {
     if (self.hclock == 0)
         self.R[R_LY] = (self.R[R_LY] + 1) % 154;
 
-    self.line_state = st: switch (self.line_state) {
-        .OAMSearch => {
-            if (self.hclock == 80) continue :st self.line_transition_pixel_transfer();
-            break :st .OAMSearch;
-        },
-        .PixelTransfer => {
-            if (self.LX > 0 and self.LX % 160 == 0) continue :st self.line_transition_hblank();
-            self.fifo_push();
-            self.fifo_fetch();
-            break :st .PixelTransfer;
-        },
-        .HBlank => {
+    const stat = self.stat_get();
+    const new_int_stat: bool = (stat.SelectLYC and stat.LYC) or
+        (stat.SelectMode0 and stat.Mode == 0) or
+        (stat.SelectMode1 and stat.Mode == 1) or
+        (stat.SelectMode2 and stat.Mode == 2);
+    if (self.int_stat != new_int_stat and new_int_stat)
+        self.vtbl.send_irq_stat(self);
+    self.int_stat = new_int_stat;
+
+    self.mode = st: switch (self.mode) {
+        .HBlank => { // MODE 0
             if (self.hclock == 0) {
                 if (self.R[R_LY] == 144) continue :st self.line_transition_vblank();
                 continue :st self.line_transition_oam_search();
             }
             break :st .HBlank;
         },
-        .VBlank => {
+        .VBlank => { // MODE 1
             if (self.hclock == 0 and self.R[R_LY] == 0)
                 continue :st self.line_transition_oam_search();
             break :st .VBlank;
         },
+        .OAMSearch => { // MODE 2
+            if (self.hclock == 80) continue :st self.line_transition_pixel_transfer();
+            break :st .OAMSearch;
+        },
+        .PixelTransfer => { // MODE 3
+            if (self.LX > 0 and self.LX % 160 == 0) continue :st self.line_transition_hblank();
+            self.fifo_push();
+            self.fifo_fetch();
+            break :st .PixelTransfer;
+        },
     };
 }
 
-inline fn line_transition_oam_search(self: *PPU) LineState {
+inline fn line_transition_oam_search(self: *PPU) Mode {
     self.vtbl.cb_oam_search(self);
     return .OAMSearch;
 }
 
-inline fn line_transition_pixel_transfer(self: *PPU) LineState {
+inline fn line_transition_pixel_transfer(self: *PPU) Mode {
     self.fetch_state = .GetTile;
     self.fetch_clock = 0;
     self.fetch_data = 0;
@@ -174,7 +213,7 @@ inline fn line_transition_pixel_transfer(self: *PPU) LineState {
     return .PixelTransfer;
 }
 
-inline fn line_transition_hblank(self: *PPU) LineState {
+inline fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
     self.LX = 0;
@@ -182,7 +221,7 @@ inline fn line_transition_hblank(self: *PPU) LineState {
     return .HBlank;
 }
 
-inline fn line_transition_vblank(self: *PPU) LineState {
+inline fn line_transition_vblank(self: *PPU) Mode {
     self.vtbl.send_irq_vblank(self);
     self.vtbl.cb_vblank(self);
     return .VBlank;
@@ -201,7 +240,9 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
     return switch (addr) {
         0x8000...0x9FFF => self.RAM[addr - 0x8000],
         0xFE00...0xFE9F => self.OAM[addr - 0xFE00],
-        0xFF40...0xFF4B => self.R[addr - 0xFF40],
+        0xFF40 => self.R[addr - 0xFF40],
+        0xFF41 => self.stat_read(),
+        0xFF42...0xFF4B => self.R[addr - 0xFF40],
         else => unreachable,
     };
 }
@@ -214,7 +255,9 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
     switch (addr) {
         0x8000...0x9FFF => self.RAM[addr - 0x8000] = value,
         0xFE00...0xFE9F => self.OAM[addr - 0xFE00] = value,
-        0xFF40...0xFF4B => self.R[addr - 0xFF40] = value,
+        0xFF40 => self.R[addr - 0xFF40] = value,
+        0xFF41 => self.stat_write(value),
+        0xFF42...0xFF4B => self.R[addr - 0xFF40] = value,
         else => unreachable,
     }
 }
