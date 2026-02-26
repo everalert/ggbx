@@ -109,20 +109,23 @@ pub const StandardMemory = struct {
 
     fn read(m: *Memory, addr: u16) u8 {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
-        return if (self.map(addr)) |bus| bus.vtbl.read(bus, addr) else 0xFF;
+        const bus = self.map(addr);
+        return bus.vtbl.read(bus, addr);
     }
 
     fn write(m: *Memory, addr: u16, value: u8) void {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
-        return if (self.map(addr)) |bus| bus.vtbl.write(bus, addr, value);
+        const bus = self.map(addr);
+        bus.vtbl.write(bus, addr, value);
     }
 
     // NOTE: component-owned bus handlers are responsible for converting the
     //  address to the local range
-    inline fn map(self: *StandardMemory, addr: u16) ?*BusIO {
+    inline fn map(self: *StandardMemory, addr: u16) *BusIO {
         return switch (addr) {
             0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.Cart.bus else &self.bus,
             0x0100...0x7FFF => &self.Cart.bus,
+            0xA000...0xBFFF => &self.Cart.bus, // SRAM
             else => &self.bus,
         };
     }
@@ -158,8 +161,6 @@ pub const StandardMemory = struct {
         return switch (addr) {
             // VRAM
             0x8000...0x9FFF => &self.PPU.vram[addr & 0x1FFF], // TODO: use PPU-based accessor
-            // External RAM
-            //0xA000...0xBFFF => // external RAM (cartridge)
             // Work RAM
             0xC000...0xDFFF => &self.WRAM[addr & 0x1FFF],
             // Echo RAM
@@ -187,10 +188,9 @@ pub const StandardMemory = struct {
             0xFFFF => &self.CPU.IE, // FIXME: confirm mapping direct to cpu reg is actually correct
             // implemented elsewhere
             0x0000...0x00FF, // ROM/BOOT
-            0x0100...0x3FFF, // ROM BANK0
-            0x4000...0x7FFF, // ROM BANKx
+            0x0100...0x7FFF, // ROM
+            0xA000...0xBFFF, // SRAM
             => panic("memory region fallback mapping illegal ({X:0>4})", .{addr}),
-            else => panic("memory region mapping not implemented ({X:0>4})", .{addr}),
         };
     }
 };
