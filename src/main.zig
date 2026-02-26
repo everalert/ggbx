@@ -86,8 +86,7 @@ const App = struct {
 
         // APP
 
-        //self.gb_cart = .init(GAME, &ERAM, &Cart.NoController);
-        self.gb_cart = .init(GAME, &ERAM, &Cart.MBC1);
+        self.gb_cart = .init_auto(GAME, &ERAM);
         self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_cart, &WRAM, BOOT);
         self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_video.ppu);
 

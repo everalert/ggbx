@@ -24,6 +24,33 @@ pub fn init(rom: []const u8, ram: []u8, mbc: *const MemoryBankController) Cart {
     };
 }
 
+pub fn init_auto(rom: []const u8, ram: []u8) Cart {
+    assert(!rom_is_cgb(rom));
+    const mbc, _, _ = rom_cart_type_to_config(rom);
+    return Cart{
+        .rom = rom,
+        .ram = ram,
+        .mbc = mbc,
+        .data = std.mem.zeroes([8]u8),
+        .bus = .{ .vtbl = &BusVtbl },
+    };
+}
+
+inline fn rom_is_cgb(rom: []const u8) bool {
+    return (rom[0x143] & 0x80) > 0;
+}
+
+//                                                   MBC                          RAM   BAT
+fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool } {
+    return switch (rom[0x147]) {
+        0x00 => .{ &NoController, false, false },
+        0x01 => .{ &MBC1, false, false },
+        0x02 => .{ &MBC1, true, false },
+        0x03 => .{ &MBC1, true, true },
+        else => |ct| panic("unsupported cart auto-type: {X:0>2}", .{ct}),
+    };
+}
+
 const BusVtbl: BusIOVTable = .{
     .read = bus_read,
     .write = bus_write,
