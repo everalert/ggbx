@@ -143,6 +143,10 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
 pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     const rd = &app.rd;
 
+    // FIXME: remove, for testing
+    // skip boot sequence for now
+    while (app.gb_cpu.ClockCycle < 23385028) try app.gb_cpu.tick();
+
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
 
@@ -154,6 +158,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
         // 70224 t-cycles per screen refresh
         // 4194304 t-cycles per second
         // = 59.7275005696 FPS
+        // PC=0x100 reached at tick 23385028 with boot-dmg
         for (0..70224) |_| try app.gb_cpu.tick();
     }
     app.debug_step_once = false;
