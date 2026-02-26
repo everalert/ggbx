@@ -9,13 +9,20 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
+const Memory = @import("gb_memory.zig");
+const BusIO = Memory.BusIO;
+const BusIOVTable = Memory.BusIO.BusIOVTable;
+
 vtbl: *const VTable,
-vram: []u8,
-oam: []u8,
+bus: BusIO,
+
+RAM: [0x2000]u8,
+OAM: [0xA0]u8,
+R: [0x0C]u8,
+
+LX: u8,
 hclock: u16, // scanline t-cycles, aka 'dots'
-
 line_state: LineState,
-
 fetch_state: FetchState,
 fetch_clock: u16,
 fetch_data: u16,
@@ -24,18 +31,18 @@ fetch_tile_pixel: u16,
 fifo_bg: PixelFifo, // background
 fifo_ob: PixelFifo, // object/sprite
 
-LCDC: u8,
-STAT: u8,
-SCY: u8,
-SCX: u8,
-LY: u8,
-LX: u8,
-LYC: u8,
-WY: u8,
-WX: u8,
-BGP: u8,
-OBP0: u8,
-OBP1: u8,
+pub const R_LCDC = 0;
+pub const R_STAT = 1;
+pub const R_SCY = 2;
+pub const R_SCX = 3;
+pub const R_LY = 4;
+pub const R_LYC = 5;
+pub const R_DMA = 6;
+pub const R_BGP = 7;
+pub const R_OBP7 = 1;
+pub const R_OBP9 = 1;
+pub const R_WY = 10;
+pub const R_WX = 11;
 
 pub const COLOR_MAP = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
 
@@ -95,16 +102,24 @@ pub const VTable = struct {
 
 //------------------------------------------------------------------------------
 
-pub fn init(vram: []u8, oam: []u8, vtbl: *const VTable) PPU {
-    assert(vram.len == 0x2000);
-    assert(oam.len == 0xA0);
-    return std.mem.zeroInit(PPU, .{
-        .vram = vram,
-        .oam = oam,
+pub fn init(vtbl: *const VTable) PPU {
+    return PPU{
+        .R = std.mem.zeroes([0xC]u8),
+        .RAM = std.mem.zeroes([0x2000]u8),
+        .OAM = std.mem.zeroes([0xA0]u8),
         .vtbl = vtbl,
+        .bus = .{ .vtbl = &BusVtbl },
+        .LX = 0,
+        .hclock = 0,
         .line_state = .OAMSearch,
         .fetch_state = .GetTile,
-    });
+        .fetch_clock = 0,
+        .fetch_data = 0,
+        .fetch_tile_id = 0,
+        .fetch_tile_pixel = 0,
+        .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
+        .fifo_ob = std.mem.zeroInit(PixelFifo, .{}),
+    };
 }
 
 // t-cycle tick
@@ -113,7 +128,7 @@ pub fn tick(self: *PPU) void {
     self.hclock = (self.hclock + 1) % 456;
 
     if (self.hclock == 0)
-        self.LY = (self.LY + 1) % 154;
+        self.R[R_LY] = (self.R[R_LY] + 1) % 154;
 
     self.line_state = st: switch (self.line_state) {
         .OAMSearch => {
@@ -128,13 +143,13 @@ pub fn tick(self: *PPU) void {
         },
         .HBlank => {
             if (self.hclock == 0) {
-                if (self.LY == 144) continue :st self.line_transition_vblank();
+                if (self.R[R_LY] == 144) continue :st self.line_transition_vblank();
                 continue :st self.line_transition_oam_search();
             }
             break :st .HBlank;
         },
         .VBlank => {
-            if (self.hclock == 0 and self.LY == 0)
+            if (self.hclock == 0 and self.R[R_LY] == 0)
                 continue :st self.line_transition_oam_search();
             break :st .VBlank;
         },
@@ -171,6 +186,37 @@ inline fn line_transition_vblank(self: *PPU) LineState {
     return .VBlank;
 }
 
+const BusVtbl: BusIOVTable = .{
+    .read = bus_read,
+    .write = bus_write,
+};
+
+fn bus_read(b: *BusIO, addr: u16) u8 {
+    assert((addr >= 0x8000 and addr < 0xA000) or
+        (addr >= 0xFE00 and addr < 0xFEA0) or
+        (addr >= 0xFF40 and addr < 0xFF4C));
+    const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
+    return switch (addr) {
+        0x8000...0x9FFF => self.RAM[addr - 0x8000],
+        0xFE00...0xFE9F => self.OAM[addr - 0xFE00],
+        0xFF40...0xFF4B => self.R[addr - 0xFF40],
+        else => unreachable,
+    };
+}
+
+fn bus_write(b: *BusIO, addr: u16, value: u8) void {
+    assert((addr >= 0x8000 and addr < 0xA000) or
+        (addr >= 0xFE00 and addr < 0xFEA0) or
+        (addr >= 0xFF40 and addr < 0xFF4C));
+    const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
+    switch (addr) {
+        0x8000...0x9FFF => self.RAM[addr - 0x8000] = value,
+        0xFE00...0xFE9F => self.OAM[addr - 0xFE00] = value,
+        0xFF40...0xFF4B => self.R[addr - 0xFF40] = value,
+        else => unreachable,
+    }
+}
+
 //------------------------------------------------------------------------------
 // PIXEL FIFO
 
@@ -181,9 +227,9 @@ fn fifo_push(self: *PPU) void {
     defer self.LX += 1;
 
     const pixel: u2 = @truncate(self.fifo_bg.pop_one());
-    const ci = (self.BGP >> (@as(u3, pixel) * 2)) & 0b11;
+    const ci = (self.R[R_BGP] >> (@as(u3, pixel) * 2)) & 0b11;
 
-    self.vtbl.put_pixel(self, self.LX, self.LY, COLOR_MAP[ci]);
+    self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
 }
 
 fn fifo_fetch(self: *PPU) void {
@@ -195,17 +241,17 @@ fn fifo_fetch(self: *PPU) void {
     self.fetch_state = st: switch (self.fetch_state) {
         .GetTile => {
             const offset = self.tilemap_offset();
-            self.fetch_tile_id = self.vram[offset];
+            self.fetch_tile_id = self.RAM[offset];
             break :st .GetDataL;
         },
         .GetDataL => {
             const offset = self.tile_offset();
-            self.fetch_data = self.vram[offset];
+            self.fetch_data = self.RAM[offset];
             break :st .GetDataH;
         },
         .GetDataH => {
             const offset = self.tile_offset();
-            self.fetch_data |= @as(u16, self.vram[offset]) << 8;
+            self.fetch_data |= @as(u16, self.RAM[offset]) << 8;
             continue :st .Push; // immediately attempt to push
         },
         .Push => {
@@ -237,8 +283,8 @@ inline fn tile_offset(self: *const PPU) u16 {
 }
 
 inline fn tilemap_y(self: *const PPU) u16 {
-    //return self.LY; // from top-left only
-    return self.SCY +% self.LY; // from screen y
+    //return self.R[R_LY]; // from top-left only
+    return self.R[R_SCY] +% self.R[R_LY]; // from screen y
 }
 
 // NOTE: for now, assuming tilemap1 (0x9800)
@@ -250,6 +296,4 @@ inline fn tilemap_offset(self: *const PPU) u16 {
 //------------------------------------------------------------------------------
 
 // TODO: make it functionally inert, not just a memory filler
-var NullVRAM = std.mem.zeroes([0x2000]u8);
-var NullOAM = std.mem.zeroes([0xA0]u8);
-pub var NullPPU: PPU = .init(&NullVRAM, &NullOAM, &VTable.NullVtbl);
+pub var NullPPU: PPU = .init(&VTable.NullVtbl);

@@ -25,23 +25,16 @@ framebuffer_vram_maps: []u8,
 
 const PIXELFORMAT = c.SDL_PIXELFORMAT_RGBA8888;
 
-pub const SIZE_MEMORY = SIZE_VRAM + SIZE_OAM + SIZE_FRAMEBUFFER_SCREEN +
-    SIZE_FRAMEBUFFER_VRAM_TILES + SIZE_FRAMEBUFFER_VRAM_MAPS;
+pub const SIZE_MEMORY = SIZE_FRAMEBUFFER_SCREEN + SIZE_FRAMEBUFFER_VRAM_TILES + SIZE_FRAMEBUFFER_VRAM_MAPS;
 
-const SIZE_VRAM = 0x2000;
-const SIZE_OAM = 0xA0;
 const SIZE_FRAMEBUFFER_SCREEN = 160 * 144 * 4; // w * h * 4bpp
 const SIZE_FRAMEBUFFER_VRAM_TILES = 16 * 8 * 64 * 3 * 4; // set_w * set_h * tile_pixels * tilesets * 4bpp
 const SIZE_FRAMEBUFFER_VRAM_MAPS = 32 * 32 * 64 * 2 * 4; // map_w * map_h * tile_pixels * tilemaps * 4bpp
 
-const OFF_VRAM = 0;
-const OFF_OAM = END_VRAM;
-const OFF_FRAMEBUFFER_SCREEN = END_OAM;
+const OFF_FRAMEBUFFER_SCREEN = 0;
 const OFF_FRAMEBUFFER_VRAM_TILES = END_FRAMEBUFFER_SCREEN;
 const OFF_FRAMEBUFFER_VRAM_MAPS = END_FRAMEBUFFER_VRAM_TILES;
 
-const END_VRAM = OFF_VRAM + SIZE_VRAM;
-const END_OAM = OFF_OAM + SIZE_OAM;
 const END_FRAMEBUFFER_SCREEN = OFF_FRAMEBUFFER_SCREEN + SIZE_FRAMEBUFFER_SCREEN;
 const END_FRAMEBUFFER_VRAM_TILES = OFF_FRAMEBUFFER_VRAM_TILES + SIZE_FRAMEBUFFER_VRAM_TILES;
 const END_FRAMEBUFFER_VRAM_MAPS = OFF_FRAMEBUFFER_VRAM_MAPS + SIZE_FRAMEBUFFER_VRAM_MAPS;
@@ -58,7 +51,7 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
     SDLEP(c.SDL_SetTextureScaleMode(maps, c.SDL_SCALEMODE_PIXELART));
 
     return Video{
-        .ppu = .init(buffer[OFF_VRAM..END_VRAM], buffer[OFF_OAM..END_OAM], &PPUVTable),
+        .ppu = .init(&PPUVTable),
         .memory = memory,
         .texture_screen = screen,
         .texture_vram_tiles = tiles,
@@ -91,8 +84,8 @@ pub fn update_tiles(self: *const Video) void {
         const bi_base = buf_row * 1024 + buf_row_tile * 8; // row * row_stride(16*64) + row_x_start
         for (0..8) |tile_y| {
             // https://graphics.stanford.edu/~seander/bithacks.html#InterleaveBMN
-            var bits1: u32 = self.ppu.vram[vram_offset + tile_y * 2 + 0];
-            var bits2: u32 = self.ppu.vram[vram_offset + tile_y * 2 + 1];
+            var bits1: u32 = self.ppu.RAM[vram_offset + tile_y * 2 + 0];
+            var bits2: u32 = self.ppu.RAM[vram_offset + tile_y * 2 + 1];
             inline for ([4]u32{ 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 }, [4]u5{ 8, 4, 2, 1 }) |b, s| {
                 bits1 = (bits1 | (bits1 << s)) & b;
                 bits2 = (bits2 | (bits2 << s)) & b;
@@ -103,7 +96,7 @@ pub fn update_tiles(self: *const Video) void {
             inline for (0..8) |i| {
                 const pi: u2 = @truncate(tile_y_pixels >> @as(u4, @truncate((7 - i) * 2)));
                 const bi = bi_base + y_stride_total + i;
-                const ci = (self.ppu.BGP >> (@as(u3, pi) * 2)) & 0b11; // FIXME: use helper on ppu instead
+                const ci = (self.ppu.R[PPU.R_BGP] >> (@as(u3, pi) * 2)) & 0b11; // FIXME: use helper on ppu instead
                 std.mem.bytesAsSlice(u32, self.framebuffer_vram_tiles)[bi] =
                     (@as(u32, PPU.COLOR_MAP[ci]) << 8) | 0x000000FF;
             }
@@ -116,7 +109,7 @@ pub fn update_tiles(self: *const Video) void {
 // FIXME: assumes default ppu mode/settings; account for ppu tilemap config
 pub fn update_tilemaps(self: *const Video) void {
     for (0..32 * 32 * 2) |tile_i| {
-        const tile: usize = self.ppu.vram[0x1800 + tile_i];
+        const tile: usize = self.ppu.RAM[0x1800 + tile_i];
         const tilebuf_offset = ((tile / 16) * 1024 + (tile % 16) * 8) * 4; // (row*row_stride+row_x_start)*4bpp
         const tilebuf_stride = 16 * 8 * 4;
         const mapbuf_offset = ((tile_i / 32) * 2048 + (tile_i % 32) * 8) * 4;

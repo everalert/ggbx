@@ -123,9 +123,12 @@ pub const StandardMemory = struct {
     //  address to the local range
     inline fn map(self: *StandardMemory, addr: u16) *BusIO {
         return switch (addr) {
-            0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.Cart.bus else &self.bus,
-            0x0100...0x7FFF => &self.Cart.bus,
+            0x0000...0x00FF => if (self.IOREG[0x50] & 0x01 > 0) &self.Cart.bus else &self.bus, // ROM/BOOT
+            0x0100...0x7FFF => &self.Cart.bus, // ROM
             0xA000...0xBFFF => &self.Cart.bus, // SRAM
+            0x8000...0x9FFF => &self.PPU.bus, // VRAM
+            0xFE00...0xFE9F => &self.PPU.bus, // OAM
+            0xFF40...0xFF4B => &self.PPU.bus, // PPU/LCD Registers
             else => &self.bus,
         };
     }
@@ -159,37 +162,24 @@ pub const StandardMemory = struct {
     //  is no cartridge inserted, which affects how the boot sequence looks
     inline fn internal_map(self: *StandardMemory, addr: u16) ?*u8 {
         return switch (addr) {
-            // VRAM
-            0x8000...0x9FFF => &self.PPU.vram[addr & 0x1FFF], // TODO: use PPU-based accessor
             // Work RAM
             0xC000...0xDFFF => &self.WRAM[addr & 0x1FFF],
             // Echo RAM
             0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF], // Echo RAM
-            // object attribute memory
-            0xFE00...0xFE9F => &self.PPU.oam[addr - 0xFE00], // TODO: use PPU-based accessor
             // "not usable" memory
             0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
             0xFF00 => null, // TODO: impl joypad
             0xFF01...0xFF3F => &self.IOREG[addr & 0xFF],
-            0xFF40 => &self.PPU.LCDC,
-            0xFF41 => &self.PPU.STAT,
-            0xFF42 => &self.PPU.SCY,
-            0xFF43 => &self.PPU.SCX,
-            0xFF44 => &self.PPU.LY,
-            0xFF45 => &self.PPU.LYC,
-            0xFF46 => &self.IOREG[addr & 0xFF], // TODO: OAM DMA
-            0xFF47 => &self.PPU.BGP,
-            0xFF48 => &self.PPU.OBP0,
-            0xFF49 => &self.PPU.OBP1,
-            0xFF4A => &self.PPU.WY,
-            0xFF4B => &self.PPU.WX,
             0xFF4C...0xFFFE => &self.IOREG[addr & 0xFF],
             0xFFFF => &self.CPU.IE, // FIXME: confirm mapping direct to cpu reg is actually correct
             // implemented elsewhere
             0x0000...0x00FF, // ROM/BOOT
             0x0100...0x7FFF, // ROM
             0xA000...0xBFFF, // SRAM
+            0x8000...0x9FFF, // VRAM
+            0xFE00...0xFE9F, // OAM
+            0xFF40...0xFF4B, // PPU/LCD Registers
             => panic("memory region fallback mapping illegal ({X:0>4})", .{addr}),
         };
     }
