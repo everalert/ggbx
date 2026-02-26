@@ -90,13 +90,13 @@ pub fn update_tiles(self: *const Video) void {
                 bits1 = (bits1 | (bits1 << s)) & b;
                 bits2 = (bits2 | (bits2 << s)) & b;
             }
-            const tile_y_pixels: u16 = @truncate(bits1 | (bits2 << 1));
+            const tile_row_pixels: u16 = @truncate(bits1 | (bits2 << 1));
 
             const y_stride_total = 128 * tile_y; // pixels(8) * row_tiles(16) * y
             inline for (0..8) |i| {
-                const pi: u2 = @truncate(tile_y_pixels >> @as(u4, @truncate((7 - i) * 2)));
                 const bi = bi_base + y_stride_total + i;
-                const ci = (self.ppu.R[PPU.R_BGP] >> (@as(u3, pi) * 2)) & 0b11; // FIXME: use helper on ppu instead
+                const px: u2 = @truncate(tile_row_pixels >> @as(u4, @truncate((7 - i) * 2)));
+                const ci = (self.ppu.R[PPU.R_BGP] >> (@as(u3, px) * 2)) & 0b11; // TODO: use helper on ppu
                 std.mem.bytesAsSlice(u32, self.framebuffer_vram_tiles)[bi] =
                     (@as(u32, PPU.COLOR_MAP[ci]) << 8) | 0x000000FF;
             }

@@ -29,8 +29,8 @@ int_stat: bool,
 fetch_state: FetchState,
 fetch_clock: u16,
 fetch_data: u16,
-fetch_tile_id: u16,
-fetch_tile_x: u16,
+fetch_tile_id: u8,
+fetch_tile_x: u8,
 fifo_bg: PixelFifo, // background
 fifo_ob: PixelFifo, // object/sprite
 
@@ -42,8 +42,8 @@ pub const R_LY = 4;
 pub const R_LYC = 5;
 pub const R_DMA = 6;
 pub const R_BGP = 7;
-pub const R_OBP7 = 1;
-pub const R_OBP9 = 1;
+pub const R_OBP0 = 8;
+pub const R_OBP1 = 9;
 pub const R_WY = 10;
 pub const R_WX = 11;
 
@@ -106,6 +106,20 @@ inline fn stat_read(self: *const PPU) u8 {
 fn stat_write(self: *PPU, value: u8) void {
     self.R[R_STAT] = value & 0b01111000;
 }
+
+// W=Window
+// B=Background
+// O=OBJ/Sprite
+const LCDC = packed struct(u8) {
+    Enable: bool,
+    WTileMap: u1,
+    WEnable: bool,
+    BWAddressingMode: u1,
+    BTileMap: u1,
+    OSize: bool,
+    OEnable: bool,
+    BWEnable: bool,
+};
 
 pub const VTable = struct {
     put_pixel: *const fn (ppu: *PPU, x: u8, y: u8, rgb: u24) void,
@@ -207,6 +221,7 @@ inline fn line_transition_pixel_transfer(self: *PPU) Mode {
     self.fetch_clock = 0;
     self.fetch_data = 0;
     self.fetch_tile_x = 0;
+    self.LX_discard = self.R[R_SCX] % 8;
     self.fifo_bg.reset();
     self.fifo_ob.reset();
     self.vtbl.cb_pixel_transfer(self);
@@ -270,9 +285,13 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
 fn fifo_push(self: *PPU) void {
     if (self.fifo_bg.len <= 8) return;
 
-    const pixel: u2 = @truncate(self.fifo_bg.pop_one());
-    const ci = (self.R[R_BGP] >> (@as(u3, pixel) * 2)) & 0b11;
+    const px: u3 = self.fifo_bg.pop_one();
+    if (self.LX_discard > 0) {
+        self.LX_discard -= 1;
+        return;
+    }
 
+    const ci = (self.R[R_BGP] >> (px * 2)) & 0b11;
     self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
     self.LX += 1;
 }
@@ -324,20 +343,37 @@ inline fn tile_y(self: *const PPU) u16 {
 }
 
 inline fn tile_offset(self: *const PPU) u16 {
-    return self.fetch_tile_id * 16 + self.tile_y() * 2; // 16 bytes per tile row, 2 per pixel
+    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    const index: u16 = switch (lcdc.BWAddressingMode) { // LCDC.4
+        0 => @bitCast(@as(i16, 0x100) + @as(i8, @bitCast(self.fetch_tile_id))),
+        1 => self.fetch_tile_id, // NOTE: OBJ will always use this addressing
+    };
+
+    return index * 16 + self.tile_y() * 2;
 }
 
-inline fn tilemap_y(self: *const PPU) u16 {
+inline fn tilemap_y(self: *const PPU) u8 {
     //return self.R[R_LY]; // from top-left only
     return self.R[R_SCY] +% self.R[R_LY]; // from screen y
 }
 
 // NOTE: for now, assuming tilemap1 (0x9800)
 inline fn tilemap_offset(self: *const PPU) u16 {
-    if (self.R[R_SCX] > 0) std.log.debug("tilemap_offset  SCX:{d}", .{self.R[R_SCX]});
-    const start = self.tilemap_y() / 8 * 32; // 32 tiles per tilemap row
-    const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
-    return @as(u16, 0x1800) + start + x_off;
+    //const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    //const LCDC3 = lcdc.BTileMap;
+    //const LCDC6 = lcdc.WTileMap;
+    //const base: u16 = 0x1800 + 0x400 * @as(u16, @intFromBool(true));
+    const base: u16 = 0x1800;
+
+    //const map_x: u16 = self.R[R_SCX] +% self.fetch_tile_x;
+    //const map_y: u16 = self.tilemap_y();
+    //const map_i: u16 = map_y / 8 * 32 + map_x / 8;
+    //return base + map_i;
+    //if (self.R[R_SCX] > 0) std.log.debug("tilemap_offset  SCX:{d}", .{self.R[R_SCX]});
+    const start = @as(u16, self.tilemap_y()) / 8 * 32; // 32 tiles per tilemap row
+    //const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
+    const x_off = (self.fetch_tile_x) % 32; // 32 tiles per tilemap row
+    return base + start + x_off;
 }
 
 //------------------------------------------------------------------------------

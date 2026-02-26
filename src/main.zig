@@ -15,16 +15,17 @@ const Cart = @import("gb_cart.zig");
 const Video = @import("app_video.zig");
 
 const BOOT = @embedFile("boot-dmg");
-const GAME = @embedFile("game-dmg-acid2");
-//const GAME = @embedFile("game-mario");
+//const GAME = @embedFile("game-dmg-acid2");
+const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-tetris");
 
 var ERAM = std.mem.zeroes([0x8000]u8); // 0x8000 = enough ram for MBC1
 var WRAM = std.mem.zeroes([0x2000]u8);
 var MEM_VIDEO = std.mem.zeroes([Video.SIZE_MEMORY]u8);
 
-const WINDOW_W = 160 * 6;
-const WINDOW_H = 144 * 6;
+const SCREEN_SCALE = 5;
+const WINDOW_W = 160 * SCREEN_SCALE;
+const WINDOW_H = 144 * SCREEN_SCALE;
 const PIXELFORMAT = c.SDL_PIXELFORMAT_RGBA8888;
 
 const Renderer = struct {
@@ -144,7 +145,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     // FIXME: remove, for testing
     // skip boot sequence for now
-    while (app.gb_cpu.ClockCycle < 23385028) try app.gb_cpu.tick();
+    //while (app.gb_cpu.ClockCycle < 23385028) try app.gb_cpu.tick();
 
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
@@ -162,7 +163,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     }
     app.debug_step_once = false;
 
-    rd.gb_video.draw_screen(rd.renderer, 0, 0, 6);
+    rd.gb_video.draw_screen(rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {
         rd.gb_video.draw_tiles(rd.renderer, 0, 0, 1);
         rd.gb_video.draw_tilemaps(rd.renderer, 0, 192, 1);
