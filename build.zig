@@ -10,6 +10,7 @@ const StepCompile = Build.Step.Compile;
 const Module = Build.Module;
 const ModuleCreateOptions = Build.Module.CreateOptions;
 const ModuleImport = Module.Import;
+const Run = Build.Step.Run;
 
 const manifest: @import("src/app_manifest.zig") = @import("build.zig.zon");
 
@@ -36,6 +37,7 @@ pub fn build(b: *std.Build) void {
     step_ggbx(b, ggbx, &opts);
     step_ggbx_run(b, ggbx);
 
+    _ = step_test_build_singlestep_bin(b, &opts);
     step_all_tests(b, &opts);
 
     step_clean(b);
@@ -105,11 +107,7 @@ const TestDef = struct {
     imports: []const ModuleImport,
 };
 
-fn step_single_test(
-    b: *Build,
-    opts: *const GlobalOptions,
-    testdef: TestDef,
-) void {
+fn step_single_test(b: *Build, opts: *const GlobalOptions, testdef: TestDef) void {
     const step = b.step(testdef.name, testdef.desc);
 
     const compile = b.addTest(.{
@@ -129,17 +127,36 @@ fn step_single_test(
     }
 }
 
-fn step_all_tests(
-    b: *Build,
-    opts: *const GlobalOptions,
-) void {
-    const singlestep_imports = EMBED_MAP.make_embed_modules(b, &EMBED_MAP.TEST_MAP_SINGLESTEP);
+fn step_all_tests(b: *Build, opts: *const GlobalOptions) void {
+    const singlestep_imports = EMBED_MAP.make_embed_modules(b, &EMBED_MAP.TEST_MAP_SINGLESTEP_BIN);
     step_single_test(b, opts, .{
         .name = "test-singlestep",
         .desc = "Run SingleStep test suite",
         .entry = "src/gb_test_singlestep.zig",
         .imports = singlestep_imports,
     });
+}
+
+fn step_test_build_singlestep_bin(b: *Build, opts: *const GlobalOptions) *Run {
+    const step = b.step(
+        "test-singlestep-generate-bin",
+        "generate compressed singlestep tests binary file",
+    );
+
+    const tool = b.addExecutable(.{ .name = "singlestep_bin_builder", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/gb_test_singlestep.zig"),
+        .target = opts.Target,
+        .optimize = opts.Optimize,
+    }) });
+
+    const run = b.addRunArtifact(tool);
+    run.addArg("--src-dir");
+    run.addDirectoryArg(b.path(EMBED_MAP.TEST_MAP_SINGLESTEP_BASE_PATH ++ "v1/"));
+    run.addArg("--dst-bin");
+    run.addFileArg(b.path(EMBED_MAP.TEST_MAP_SINGLESTEP_BASE_PATH ++ "singlestep.bin"));
+
+    step.dependOn(&run.step);
+    return run;
 }
 
 //------------------------------------------------------------------------------

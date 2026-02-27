@@ -73,6 +73,10 @@ pub const TEST_MAP_SUITE = [_]EmbedMap{
 
 /// https://github.com/SingleStepTests/sm83
 /// currently using repo at commit f9c30210245dd691661db39f5ace022c465ecc2f
+pub const TEST_MAP_SINGLESTEP_BASE_PATH = ".testing/singlestep/";
+pub const TEST_MAP_SINGLESTEP_BIN = [_]EmbedMap{
+    .{ "test-singlestep", ".testing/singlestep/singlestep.bin" },
+};
 pub const TEST_MAP_SINGLESTEP = [_]EmbedMap{
     .{ "test-singlestep-00", ".testing/singlestep/v1/00.json" }, // NOP
     .{ "test-singlestep-01", ".testing/singlestep/v1/01.json" }, // LD BC, u16
