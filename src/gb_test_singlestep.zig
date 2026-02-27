@@ -13,14 +13,19 @@ const TESTBIN = @embedFile("test-singlestep");
 
 var RAM: [0x10000]u8 = undefined;
 
-fn run_single_test(passed: *usize, total: *usize) !void {
+fn run_tests(passed: *usize, total: *usize) !void {
     var r = std.Io.Reader.fixed(TESTBIN);
 
     var case: TestFormatBinary = undefined;
     var mem: Memory.FlatMemory = .init(&RAM);
 
     const format_version = try r.takeInt(u16, .little);
-    _ = format_version;
+    if (format_version != TestFormatBinary.BINARY_VERSION) {
+        std.log.err(" ", .{});
+        std.log.err("singlestep.bin format version error", .{});
+        std.log.err("run the following command to update the file:   zig build test-singlestep-makebin", .{});
+        return error.TestBinaryVersionMismatch;
+    }
 
     while ((r.peek(1) catch return).len > 0) {
         const instruction = try r.takeInt(u16, .little);
@@ -62,7 +67,7 @@ fn run_single_test(passed: *usize, total: *usize) !void {
 test {
     var passed: usize = 0;
     var total: usize = 0;
-    try run_single_test(&passed, &total);
+    try run_tests(&passed, &total);
     std.log.err(" ", .{});
     std.log.err("PASSED  {d}/{d}", .{ passed, total });
 }
