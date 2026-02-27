@@ -17,6 +17,7 @@ fn run_tests(passed: *usize, total: *usize) !void {
     var r = std.Io.Reader.fixed(TESTBIN);
 
     var case: TestFormatBinary = undefined;
+    var all_passed: bool = true;
 
     const format_version = try r.takeInt(u16, .little);
     if (format_version != TestFormatBinary.BINARY_VERSION) {
@@ -46,30 +47,38 @@ fn run_tests(passed: *usize, total: *usize) !void {
 
             if (!case.check(&cpu)) {
                 ins_passed = false;
-                std.log.err(" ", .{});
-                std.log.err("FAILED  {X:0>4} {X:0>4}", .{ case.instruction, case.index });
-                std.log.err("initial:  {f}", .{case.initial});
-                std.log.err("CPU ({d} ticks)", .{case.cycle_count});
-                std.log.err("  result:   {f}", .{cpu});
-                std.log.err("  expected: {f}", .{case.final});
-                std.log.err("RAM", .{});
+                all_passed = false;
+                std.debug.print("\n", .{});
+                std.debug.print("FAILED  {X:0>4} {X:0>4}\n", .{ case.instruction, case.index });
+                //std.debug.print("initial:  {f}\n", .{case.initial});
+                std.debug.print("CPU ({d} cycles)\n", .{case.cycle_count});
+                std.debug.print("  result:   {f}\n", .{cpu});
+                std.debug.print("  expected: {f}\n", .{case.final});
+                std.debug.print("RAM\n", .{});
                 for (case.final.RAM[0..case.final.RAM_count]) |ram| {
-                    std.log.err(
-                        "  {X:0>4}  res:{X:0>2}  exp:{X:0>2}",
+                    std.debug.print(
+                        "  {X:0>4}  res:{X:0>2}  exp:{X:0>2}\n",
                         .{ ram.address, cpu.memory.read(ram.address), ram.value },
                     );
                 }
             }
         }
     }
+
+    if (!all_passed) return error.TestsFailed;
 }
 
-test {
+// these tests don't enforce inter-cycle correctness, only start/end correctness
+test "simple" {
+    const prev_log_level = std.testing.log_level;
+    defer std.testing.log_level = prev_log_level;
+    std.testing.log_level = .debug;
+
     var passed: usize = 0;
     var total: usize = 0;
+    defer std.debug.print("\nSingle Step     PASSED  {d}/{d}\n ", .{ passed, total });
+
     try run_tests(&passed, &total);
-    std.log.err(" ", .{});
-    std.log.err("PASSED  {d}/{d}", .{ passed, total });
 }
 
 //------------------------------------------------------------------------------
