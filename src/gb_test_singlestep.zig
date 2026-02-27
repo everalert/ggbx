@@ -17,7 +17,6 @@ fn run_tests(passed: *usize, total: *usize) !void {
     var r = std.Io.Reader.fixed(TESTBIN);
 
     var case: TestFormatBinary = undefined;
-    var mem: Memory.FlatMemory = .init(&RAM);
 
     const format_version = try r.takeInt(u16, .little);
     if (format_version != TestFormatBinary.BINARY_VERSION) {
@@ -38,6 +37,7 @@ fn run_tests(passed: *usize, total: *usize) !void {
             try case.init(&r, instruction, @truncate(index));
             if (!ins_passed) continue; // only advance reader if already failed
 
+            var mem: Memory.FlatMemory = .init(&RAM);
             var cpu: Processor = .init(&mem.memory, &PPU.NullPPU);
             case.setup(&cpu);
 
