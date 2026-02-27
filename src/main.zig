@@ -15,8 +15,11 @@ const Cart = @import("gb_cart.zig");
 const Video = @import("app_video.zig");
 
 const BOOT = @embedFile("boot-dmg");
+// test roms
 //const GAME = @embedFile("game-dmg-acid2");
-const GAME = @embedFile("game-blargg-cpu-instrs");
+//const GAME = @embedFile("game-blargg-cpu-instrs");
+const GAME = @embedFile("game-bully");
+// games
 //const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-tetris");
 

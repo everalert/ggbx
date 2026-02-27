@@ -57,6 +57,7 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
     // temporary embedding of test roms so i can make golden files manually
     .{ "game-dmg-acid2",         ".testing/suite/dmg-acid2/dmg-acid2.gb" },
     .{ "game-blargg-cpu-instrs", ".testing/suite/blargg/cpu_instrs/cpu_instrs.gb" },
+    .{ "game-bully",             ".testing/suite/bully/bully.gb" },
 };
 // zig fmt: on
 
