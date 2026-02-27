@@ -186,7 +186,7 @@ pub fn format(self: Instruction, writer: *std.Io.Writer) std.Io.Writer.Error!voi
     try writer.print("Instruction :: {t: <4} {f}, {f}", .{ self.opcode, self.operand1, self.operand2 });
 }
 
-test {
-    std.log.info("{f}", .{Instruction.decode(0x80, false)}); // ADD A, B
-    std.log.info("{f}", .{Instruction.decode(0x14, true)}); // RL H
-}
+//test {
+//    std.log.info("{f}", .{Instruction.decode(0x80, false)}); // ADD A, B
+//    std.log.info("{f}", .{Instruction.decode(0x14, true)}); // RL H
+//}

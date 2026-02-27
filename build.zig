@@ -131,18 +131,15 @@ fn step_single_test(b: *Build, opts: *const GlobalOptions, testdef: TestDef) *St
 fn step_all_tests(b: *Build, opts: *const GlobalOptions) void {
     _ = step_test_build_singlestep_bin(b, opts);
 
-    const singlestep_imports = EMBED_MAP.make_embed_modules(b, &EMBED_MAP.TEST_MAP_SINGLESTEP_BIN);
+    const singlestep_imports = EMBED_MAP.make_embed_modules(b, &EMBED_MAP.TEST_MAP_SINGLESTEP);
     const step_singlestep = step_single_test(b, opts, .{
         .name = "test-singlestep",
         .desc = "Run SingleStep test suite",
         .entry = "src/gb_test_singlestep.zig",
         .imports = singlestep_imports,
     });
-    b.path(singlestep_bin_path).addStepDependencies(step_singlestep);
+    b.path(EMBED_MAP.TEST_MAP_SINGLESTEP_BIN_PATH).addStepDependencies(step_singlestep);
 }
-
-const singlestep_src_path = EMBED_MAP.TEST_MAP_SINGLESTEP_BASE_PATH ++ "v1/";
-const singlestep_bin_path = EMBED_MAP.TEST_MAP_SINGLESTEP_BASE_PATH ++ "singlestep.bin";
 
 /// returns the run step of the file generator, not the custom build step
 fn step_test_build_singlestep_bin(b: *Build, opts: *const GlobalOptions) *Step {
@@ -159,9 +156,9 @@ fn step_test_build_singlestep_bin(b: *Build, opts: *const GlobalOptions) *Step {
 
     const run = b.addRunArtifact(tool);
     run.addArg("--src-dir");
-    run.addDirectoryArg(b.path(singlestep_src_path));
+    run.addDirectoryArg(b.path(EMBED_MAP.TEST_MAP_SINGLESTEP_SRC_PATH));
     run.addArg("--dst-bin");
-    run.addFileArg(b.path(singlestep_bin_path));
+    run.addFileArg(b.path(EMBED_MAP.TEST_MAP_SINGLESTEP_BIN_PATH));
 
     step.dependOn(&run.step);
     return &run.step;
