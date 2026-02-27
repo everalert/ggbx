@@ -313,8 +313,8 @@ const TestFormatBinary = extern struct {
             try writer.print("CPU(", .{});
             try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4} IME:{d}", .{ self.PC, self.SP, self.IME });
             try writer.print(
-                " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
-                .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], self.R[6], self.R[7] },
+                " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{f} A:{X:0>2}",
+                .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], @as(Processor.Flags, @bitCast(self.R[6])), self.R[7] },
             );
             try writer.print(")", .{});
         }
@@ -350,15 +350,4 @@ const TestFormatJSON = struct {
     cycles: []const struct { u16, ?u8, []const u8 }, // addr, data, rwm
 
     pub const CPUState = struct { a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, h: u8, l: u8, pc: u16, sp: u16, ime: u8 = 0, ie: u8 = 0, ei: u8 = 0, ram: []const [2]usize };
-
-    // intended for use in outputting to the binary format
-    pub fn format(self: CPUState, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-        try writer.print("CPU(", .{});
-        try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4} IME:{d}", .{ self.pc, self.sp, self.ime });
-        try writer.print(
-            " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
-            .{ self.b, self.c, self.d, self.e, self.h, self.l, self.f, self.a },
-        );
-        try writer.print(")", .{});
-    }
 };

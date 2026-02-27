@@ -47,6 +47,18 @@ pub const Flags = packed struct(u8) {
             .NC => !self.C,
         };
     }
+    pub fn format(self: Flags, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        try writer.print(
+            "{s}{s}{s}{s}{b:0>4}",
+            .{
+                if (self.Z) "Z" else "0",
+                if (self.N) "N" else "0",
+                if (self.H) "H" else "0",
+                if (self.C) "C" else "0",
+                self._,
+            },
+        );
+    }
 };
 
 inline fn BC(self: *Processor) *u16 {
@@ -223,9 +235,9 @@ pub fn tick(self: *Processor) !void {
             const value_p: u8 = self.R[7];
             const value_n: u8 = @truncate(self.operand_read(inst.operand2));
             const value = value_p +% value_n;
-            self.R[7] = @truncate(value);
+            self.R[7] = value;
             const flags = self.F();
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value == 0;
             flags.N = false;
             flags.H = (value & 0x0F) < (value_p & 0x0F);
             flags.C = value < value_p;
@@ -234,14 +246,15 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
             const flags = self.F();
-            const value_p: u8 = self.R[7];
-            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
-            const value = value_p +% value_n +% @intFromBool(flags.C);
+            const value_p: u16 = self.R[7];
+            const value_n: u16 = @as(u8, @truncate(self.operand_read(inst.operand2)));
+            const value = value_p + value_n + @intFromBool(flags.C);
+            const half = (value_p & 0x0F) + (value_n & 0x0F) + @intFromBool(flags.C);
             self.R[7] = @truncate(value);
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value & 0xFF == 0;
             flags.N = false;
-            flags.H = (value & 0x0F) < (value_p & 0x0F);
-            flags.C = value < value_p;
+            flags.H = half > 0x0F;
+            flags.C = value > 0xFF;
         },
         .SUB => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SUB A, x
@@ -249,9 +262,9 @@ pub fn tick(self: *Processor) !void {
             const value_p: u8 = self.R[7];
             const value_n: u8 = @truncate(self.operand_read(inst.operand2));
             const value = value_p -% value_n;
-            self.R[7] = @truncate(value);
+            self.R[7] = value;
             const flags = self.F();
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value == 0;
             flags.N = true;
             flags.H = (value & 0x0F) > (value_p & 0x0F);
             flags.C = value > value_p;
@@ -260,14 +273,15 @@ pub fn tick(self: *Processor) !void {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always SBC A, x
             assert(inst.operand2.kind == .R or inst.operand2.kind == .IMM8);
             const flags = self.F();
-            const value_p: u8 = self.R[7];
-            const value_n: u8 = @truncate(self.operand_read(inst.operand2));
+            const value_p: u16 = self.R[7];
+            const value_n: u16 = @as(u8, @truncate(self.operand_read(inst.operand2)));
             const value = value_p -% value_n -% @intFromBool(flags.C);
+            const half = (value_p & 0x0F) -% (value_n & 0x0F) -% @intFromBool(flags.C);
             self.R[7] = @truncate(value);
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value & 0xFF == 0;
             flags.N = true;
-            flags.H = (value & 0x0F) > (value_p & 0x0F);
-            flags.C = value > value_p;
+            flags.H = half > 0x0F;
+            flags.C = value > 0xFF;
         },
         .AND => {
             assert(inst.operand1.kind == .R and inst.operand1.value == 7); // always XOR A, x
@@ -275,9 +289,9 @@ pub fn tick(self: *Processor) !void {
             const value_p: u8 = self.R[7];
             const value_n: u8 = @truncate(self.operand_read(inst.operand2));
             const value = value_p & value_n;
-            self.R[7] = @truncate(value);
+            self.R[7] = value;
             const flags = self.F();
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value == 0;
             flags.N = false;
             flags.H = true;
             flags.C = false;
@@ -288,9 +302,9 @@ pub fn tick(self: *Processor) !void {
             const value_p: u8 = self.R[7];
             const value_n: u8 = @truncate(self.operand_read(inst.operand2));
             const value = value_p ^ value_n;
-            self.R[7] = @truncate(value);
+            self.R[7] = value;
             const flags = self.F();
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value == 0;
             flags.N = false;
             flags.H = false;
             flags.C = false;
@@ -301,9 +315,9 @@ pub fn tick(self: *Processor) !void {
             const value_p: u8 = self.R[7];
             const value_n: u8 = @truncate(self.operand_read(inst.operand2));
             const value = value_p | value_n;
-            self.R[7] = @truncate(value);
+            self.R[7] = value;
             const flags = self.F();
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value == 0;
             flags.N = false;
             flags.H = false;
             flags.C = false;
@@ -315,7 +329,7 @@ pub fn tick(self: *Processor) !void {
             const value_n: u8 = @truncate(self.operand_read(inst.operand2));
             const value = value_p -% value_n;
             const flags = self.F();
-            flags.Z = (value & 0xFF) == 0;
+            flags.Z = value == 0;
             flags.N = true;
             flags.H = (value & 0x0F) > (value_p & 0x0F);
             flags.C = value > value_p;
@@ -745,8 +759,8 @@ pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void 
         .{ self.IR, self.IE, self.PC, self.SP, @intFromBool(self.IME) },
     );
     try writer.print(
-        " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{b:0>8} A:{X:0>2}",
-        .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], self.R[6], self.R[7] },
+        " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{f} A:{X:0>2}",
+        .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], @as(Flags, @bitCast(self.R[6])), self.R[7] },
     );
     try writer.print(")", .{});
 }
