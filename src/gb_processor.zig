@@ -18,6 +18,7 @@ PC: u16,
 SP: u16,
 
 IME: bool,
+IMEQueued: bool,
 PrefixLatched: bool,
 Halted: bool,
 Stopped: bool,
@@ -29,7 +30,6 @@ pub fn init(memory: *Memory) Processor {
     return std.mem.zeroInit(Processor, .{ .memory = memory });
 }
 
-// TODO: delay setting IME=true until m-cycle after EI instruction (but not when disabling with DI)
 fn interrupt_handle(self: *Processor) void {
     const int_flag = self.memory.read(0xFF0F) & 0x1F;
     const possible_interrupts = int_flag & self.IE;
@@ -63,6 +63,12 @@ pub fn tick(self: *Processor) !void {
 
     self.interrupt_handle();
     if (self.Halted) return;
+
+    // FIXME: check if this should run during HALT (i.e. before above return)
+    defer if (self.IMEQueued) {
+        self.IMEQueued = false;
+        self.IME = true;
+    };
 
     const inst_data = self.read_pc();
     const inst: Instruction = .decode(inst_data, self.PrefixLatched);
@@ -474,14 +480,14 @@ pub fn tick(self: *Processor) !void {
             self.operand_write(inst.operand2, value | mask);
         },
         .EI => {
-            self.IME = true;
+            self.IMEQueued = true;
         },
         .DI => {
-            // FIXME: there's probably more to this, gbctr doesn't go into detail though
             self.IME = false;
+            self.IMEQueued = false;
         },
         .RETI => {
-            self.IME = true;
+            self.IMEQueued = true;
             const lsb = self.read_sp();
             const msb = self.read_sp();
             self.PC = (@as(u16, @intCast(msb)) << 8) | lsb;
