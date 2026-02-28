@@ -271,11 +271,11 @@ fn fifo_push(self: *PPU) void {
         return;
     }
 
-    const ci = (self.R[R_BGP] >> (px * 2)) & 0b11;
+    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    const ci = if (lcdc.BWEnable) (self.R[R_BGP] >> (px * 2)) & 0b11 else 0;
     self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
     self.LX += 1;
 
-    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
     const cond_enable = lcdc.WEnable;
     const cond_y = self.frame_window_y_seen;
     const cond_x = self.fifo_shifter_x + 7 >= self.R[R_WX];
