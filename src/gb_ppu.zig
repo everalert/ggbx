@@ -17,7 +17,7 @@ vtbl: *const VTable,
 bus: BusIO,
 
 RAM: [0x2000]u8,
-OAM: [0xA0]u8,
+OAM: [40]Object,
 R: [0x0C]u8,
 LCDC: FlagLCDC,
 STAT: FlagSTAT,
@@ -27,6 +27,7 @@ LX: u8,
 hclock: u16, // scanline t-cycles, aka 'dots'
 mode: Mode,
 int_stat: bool,
+
 fetch_state: FetchState,
 fetch_mode: FetchMode,
 fetch_clock: u16,
@@ -40,6 +41,10 @@ fetch_shifted_tiles: u8,
 fetch_discard: u8,
 frame_window_y: u8,
 frame_window_y_seen: bool,
+
+oam_data: [10]u8, // indices into OAM ([]Object)
+oam_count: u8,
+oam_search_index: u8,
 
 pub const R_LCDC = 0;
 pub const R_STAT = 1;
@@ -91,13 +96,29 @@ const PixelFifo = struct {
     }
 };
 
+const Object = packed struct(u32) {
+    Y: u8,
+    X: u8,
+    Tile: u8,
+    Attr: ObjectAttributes,
+
+    const ObjectAttributes = packed struct(u8) {
+        CGBPalette: u3,
+        CGBBank: u1,
+        DMGPalette: u1,
+        FlipX: bool,
+        FlipY: bool,
+        BWPriority: bool,
+    };
+};
+
 // W=Window
 // B=Background
 // O=OBJ/Sprite
 const FlagLCDC = packed struct(u8) {
     BWEnable: bool,
     OEnable: bool,
-    OSize: bool,
+    OSize: u1,
     BTileMap: u1,
     BWAddressingMode: u1,
     WEnable: bool,
@@ -158,7 +179,7 @@ pub fn init(vtbl: *const VTable) PPU {
     return PPU{
         .R = std.mem.zeroes([0xC]u8),
         .RAM = std.mem.zeroes([0x2000]u8),
-        .OAM = std.mem.zeroes([0xA0]u8),
+        .OAM = std.mem.zeroes([40]Object),
         .LCDC = .init,
         .STAT = .init,
         .Enabled = true,
@@ -167,6 +188,7 @@ pub fn init(vtbl: *const VTable) PPU {
         .LX = 0,
         .hclock = 0,
         .mode = .OAMSearch,
+        .int_stat = false,
         .fetch_state = .GetTile,
         .fetch_mode = .background,
         .fetch_clock = 0,
@@ -180,7 +202,9 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_discard = 0,
         .frame_window_y = 0,
         .frame_window_y_seen = false,
-        .int_stat = false,
+        .oam_data = std.mem.zeroes([10]u8),
+        .oam_count = 0,
+        .oam_search_index = 0,
     };
 }
 
@@ -218,7 +242,19 @@ pub fn tick(self: *PPU) void {
             break :st .VBlank;
         },
         .OAMSearch => { // MODE 2
-            if (self.hclock == 80) continue :st self.line_transition_pixel_transfer();
+            if (self.oam_search_index == 40) continue :st self.line_transition_pixel_transfer();
+            if (self.hclock % 2 == 0) break :st .OAMSearch; // one check every 2 t-cycles
+            defer self.oam_search_index += 1;
+            const obj = &self.OAM[self.oam_search_index];
+            if (self.oam_count < 10 and
+                obj.X > 0 and
+                self.R[R_LY] + 16 >= obj.Y and
+                self.R[R_LY] + 16 < obj.Y + @as(u8, 8) * (@as(u8, self.LCDC.OSize) << 1))
+            {
+                defer self.oam_count += 1;
+                self.oam_data[self.oam_count] = self.oam_search_index;
+            }
+
             break :st .OAMSearch;
         },
         .PixelTransfer => { // MODE 3
@@ -234,11 +270,15 @@ inline fn line_transition_oam_search(self: *PPU) Mode {
     // WY=LY condition only checked each line at start of OAM search
     self.frame_window_y_seen |= self.R[R_LY] == self.R[R_WY];
 
+    self.oam_count = 0;
+    self.oam_search_index = 0;
+
     self.vtbl.cb_oam_search(self);
     return .OAMSearch;
 }
 
 inline fn line_transition_pixel_transfer(self: *PPU) Mode {
+    assert(self.hclock == 80);
     self.vtbl.cb_pixel_transfer(self);
     return .PixelTransfer;
 }
@@ -403,7 +443,7 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     return switch (addr) {
         0x8000...0x9FFF => if (self.ram_accessible()) self.RAM[addr - 0x8000] else 0xFF,
-        0xFE00...0xFE9F => if (self.oam_accessible()) self.OAM[addr - 0xFE00] else 0xFF,
+        0xFE00...0xFE9F => if (self.oam_accessible()) std.mem.sliceAsBytes(&self.OAM)[addr - 0xFE00] else 0xFF,
         0xFF40 => @bitCast(self.LCDC),
         0xFF41 => @bitCast(self.stat_get()),
         0xFF42 => self.R[R_SCY],
@@ -430,7 +470,7 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
             self.RAM[addr - 0x8000] = value;
         },
         0xFE00...0xFE9F => if (self.oam_accessible()) {
-            self.OAM[addr - 0xFE00] = value;
+            std.mem.sliceAsBytes(&self.OAM)[addr - 0xFE00] = value;
         },
         0xFF40 => self.LCDC = @bitCast(value),
         0xFF41 => self.stat_write(value),
