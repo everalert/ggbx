@@ -83,13 +83,13 @@ const PixelFifo = struct {
 };
 
 const LCDSTAT = packed struct(u8) {
-    _: u1,
-    SelectLYC: bool,
-    SelectMode2: bool,
-    SelectMode1: bool,
-    SelectMode0: bool,
-    LYC: bool,
     Mode: u2,
+    LYC: bool,
+    SelectMode0: bool,
+    SelectMode1: bool,
+    SelectMode2: bool,
+    SelectLYC: bool,
+    _: u1,
 };
 
 fn stat_get(self: *const PPU) LCDSTAT {
@@ -111,14 +111,14 @@ fn stat_write(self: *PPU, value: u8) void {
 // B=Background
 // O=OBJ/Sprite
 const LCDC = packed struct(u8) {
-    Enable: bool,
-    WTileMap: u1,
-    WEnable: bool,
-    BWAddressingMode: u1,
-    BTileMap: u1,
-    OSize: bool,
-    OEnable: bool,
     BWEnable: bool,
+    OEnable: bool,
+    OSize: bool,
+    BTileMap: u1,
+    BWAddressingMode: u1,
+    WEnable: bool,
+    WTileMap: u1,
+    Enable: bool,
 };
 
 pub const VTable = struct {
