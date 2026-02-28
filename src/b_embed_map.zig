@@ -70,6 +70,10 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
         "game-pokemon",
         ".games/Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced).gb",
     }, // checksum: 7D527D62
+    .{
+        "game-tennis",
+        ".games/Tennis (World).gb",
+    }, // checksum: 5009215F
     // temporary embedding of test roms so i can make golden files manually
     .{ "game-dmg-acid2", ".testing/suite/dmg-acid2/dmg-acid2.gb" },
     .{ "game-blargg-cpu-instrs", ".testing/suite/blargg/cpu_instrs/cpu_instrs.gb" },

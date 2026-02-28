@@ -23,6 +23,7 @@ const GAME = @embedFile("game-dmg-acid2");
 // games
 //const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-tetris");
+//const GAME = @embedFile("game-tennis");
 //const GAME = @embedFile("game-zelda");
 
 var ERAM = std.mem.zeroes([0x8000]u8); // 0x8000 = enough ram for MBC1

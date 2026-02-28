@@ -30,10 +30,12 @@ fetch_state: FetchState,
 fetch_clock: u16,
 fetch_data: u16,
 fetch_tile_id: u8,
-fetch_tile_x: u8,
 fifo_ob: PixelFifo, // object/sprite
 fifo_bg: PixelFifo, // background
-fifo_bg_has_window_tiles: bool,
+fifo_bg_mode: enum(u1) { background, window },
+fifo_shifter_x: u8,
+frame_window_y: u8,
+frame_window_y_seen: bool,
 
 pub const R_LCDC = 0;
 pub const R_STAT = 1;
@@ -163,10 +165,12 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_clock = 0,
         .fetch_data = 0,
         .fetch_tile_id = 0,
-        .fetch_tile_x = 0,
+        .fifo_shifter_x = 0,
         .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
         .fifo_ob = std.mem.zeroInit(PixelFifo, .{}),
-        .fifo_bg_has_window_tiles = false,
+        .fifo_bg_mode = .background,
+        .frame_window_y = 0,
+        .frame_window_y_seen = false,
         .int_stat = false,
     };
 }
@@ -197,8 +201,11 @@ pub fn tick(self: *PPU) void {
             break :st .HBlank;
         },
         .VBlank => { // MODE 1
-            if (self.hclock == 0 and self.R[R_LY] == 0)
+            if (self.hclock == 0 and self.R[R_LY] == 0) {
+                self.frame_window_y = 0;
+                self.frame_window_y_seen = false;
                 continue :st self.line_transition_oam_search();
+            }
             break :st .VBlank;
         },
         .OAMSearch => { // MODE 2
@@ -215,19 +222,14 @@ pub fn tick(self: *PPU) void {
 }
 
 inline fn line_transition_oam_search(self: *PPU) Mode {
+    // WY=LY condition only checked each line at start of OAM search
+    self.frame_window_y_seen |= self.R[R_LY] == self.R[R_WY];
+
     self.vtbl.cb_oam_search(self);
     return .OAMSearch;
 }
 
 inline fn line_transition_pixel_transfer(self: *PPU) Mode {
-    self.fetch_state = .GetTile;
-    self.fetch_clock = 0;
-    self.fetch_data = 0;
-    self.fetch_tile_x = 0;
-    self.LX = 0;
-    self.LX_discard = self.R[R_SCX] % 8;
-    self.fifo_bg.reset();
-    self.fifo_ob.reset();
     self.vtbl.cb_pixel_transfer(self);
     return .PixelTransfer;
 }
@@ -235,6 +237,16 @@ inline fn line_transition_pixel_transfer(self: *PPU) Mode {
 inline fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
+    if (self.fifo_bg_mode == .window) self.frame_window_y += 1;
+    self.fetch_state = .GetTile;
+    self.fetch_clock = 0;
+    self.fetch_data = 0;
+    self.fifo_shifter_x = 0;
+    self.fifo_bg_mode = .background;
+    self.LX = 0;
+    self.LX_discard = self.R[R_SCX] % 8;
+    self.fifo_bg.reset();
+    self.fifo_ob.reset();
     self.vtbl.cb_hblank(self);
     return .HBlank;
 }
@@ -244,6 +256,114 @@ inline fn line_transition_vblank(self: *PPU) Mode {
     self.vtbl.cb_vblank(self);
     return .VBlank;
 }
+
+//------------------------------------------------------------------------------
+// PIXEL FIFO
+
+// FIXME: actually process pixels properly instead of hardcoding background tile usage
+
+fn fifo_push(self: *PPU) void {
+    if (self.fifo_bg.len <= 8) return;
+
+    const px: u3 = self.fifo_bg.pop_one();
+    if (self.LX_discard > 0) {
+        self.LX_discard -= 1;
+        return;
+    }
+
+    const ci = (self.R[R_BGP] >> (px * 2)) & 0b11;
+    self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
+    self.LX += 1;
+
+    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    const cond_enable = lcdc.WEnable;
+    const cond_y = self.frame_window_y_seen;
+    const cond_x = self.fifo_shifter_x + 7 >= self.R[R_WX];
+    if (cond_enable and cond_x and cond_y) {
+        self.fifo_shifter_x = 0;
+        self.fetch_state = .GetTile;
+        self.fifo_bg_mode = .window;
+        self.fifo_bg.reset();
+    }
+}
+
+fn fifo_fetch(self: *PPU) void {
+    defer self.fetch_clock += 1;
+
+    // fetch takes 2 t-cycles per iteration
+    if (self.fetch_clock % 2 == 0) return;
+
+    self.fetch_state = st: switch (self.fetch_state) {
+        .GetTile => {
+            const offset = self.tilemap_offset();
+            self.fetch_tile_id = self.RAM[offset];
+            break :st .GetDataL;
+        },
+        .GetDataL => {
+            const offset = self.tile_offset();
+            self.fetch_data = self.RAM[offset];
+            break :st .GetDataH;
+        },
+        .GetDataH => {
+            const offset = self.tile_offset();
+            self.fetch_data |= @as(u16, self.RAM[offset + 1]) << 8;
+            continue :st .Push; // immediately attempt to push
+        },
+        .Push => {
+            // wait if not enough space
+            if (self.fifo_bg.len > 8) break :st .Push;
+
+            // https://graphics.stanford.edu/~seander/bithacks.html#InterleaveBMN
+            var x: u32 = self.fetch_data & 0x00FF;
+            var y: u32 = self.fetch_data >> 8;
+            inline for ([4]u32{ 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 }, [4]u5{ 8, 4, 2, 1 }) |b, s| {
+                x = (x | (x << s)) & b;
+                y = (y | (y << s)) & b;
+            }
+            const pixels: u16 = @truncate(x | (y << 1));
+            self.fifo_bg.push_row(pixels);
+            self.fifo_shifter_x += 1;
+
+            break :st .GetTile;
+        },
+    };
+}
+
+inline fn tile_y(self: *PPU) u16 {
+    return self.tilemap_y() % 8; // 8 scanlines (rows) per tile
+}
+
+inline fn tile_offset(self: *PPU) u16 {
+    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    const index: u16 = switch (lcdc.BWAddressingMode) { // LCDC.4
+        0 => @bitCast(@as(i16, 0x100) + @as(i8, @bitCast(self.fetch_tile_id))),
+        1 => self.fetch_tile_id, // NOTE: OBJ will always use this addressing
+    };
+
+    return index * 16 + self.tile_y() * 2;
+}
+
+inline fn tilemap_y(self: *const PPU) u8 {
+    return switch (self.fifo_bg_mode) {
+        .background => self.R[R_SCY] +% self.R[R_LY],
+        .window => self.frame_window_y,
+    };
+}
+
+inline fn tilemap_offset(self: *PPU) u16 {
+    const index = @as(u16, self.tilemap_y()) / 8 * 32;
+
+    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    const offset, const map2 = switch (self.fifo_bg_mode) {
+        .background => .{ (self.R[R_SCX] / 8 + self.fifo_shifter_x) % 32, lcdc.BTileMap },
+        .window => .{ self.fifo_shifter_x % 32, lcdc.WTileMap },
+    };
+
+    return 0x1800 + 0x400 * @as(u16, map2) + index + offset;
+}
+
+//------------------------------------------------------------------------------
+// MEMORY BUS
 
 const BusVtbl: BusIOVTable = .{
     .read = bus_read,
@@ -312,106 +432,6 @@ inline fn ram_accessible(_: *PPU) bool {
 inline fn oam_accessible(_: *PPU) bool {
     return true;
     //return self.mode != .PixelTransfer and self.mode != .OAMSearch;
-}
-
-//------------------------------------------------------------------------------
-// PIXEL FIFO
-
-// FIXME: actually process pixels properly instead of hardcoding background tile usage
-
-fn fifo_push(self: *PPU) void {
-    if (self.fifo_bg.len <= 8) return;
-
-    const px: u3 = self.fifo_bg.pop_one();
-    if (self.LX_discard > 0) {
-        self.LX_discard -= 1;
-        return;
-    }
-
-    const ci = (self.R[R_BGP] >> (px * 2)) & 0b11;
-    self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
-    self.LX += 1;
-}
-
-fn fifo_fetch(self: *PPU) void {
-    defer self.fetch_clock += 1;
-
-    // fetch takes 2 t-cycles per iteration
-    if (self.fetch_clock % 2 == 0) return;
-
-    self.fetch_state = st: switch (self.fetch_state) {
-        .GetTile => {
-            const offset = self.tilemap_offset();
-            self.fetch_tile_id = self.RAM[offset];
-            break :st .GetDataL;
-        },
-        .GetDataL => {
-            const offset = self.tile_offset();
-            self.fetch_data = self.RAM[offset];
-            break :st .GetDataH;
-        },
-        .GetDataH => {
-            const offset = self.tile_offset();
-            self.fetch_data |= @as(u16, self.RAM[offset + 1]) << 8;
-            continue :st .Push; // immediately attempt to push
-        },
-        .Push => {
-            // wait if not enough space
-            if (self.fifo_bg.len > 8) break :st .Push;
-
-            // https://graphics.stanford.edu/~seander/bithacks.html#InterleaveBMN
-            var x: u32 = self.fetch_data & 0x00FF;
-            var y: u32 = self.fetch_data >> 8;
-            inline for ([4]u32{ 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 }, [4]u5{ 8, 4, 2, 1 }) |b, s| {
-                x = (x | (x << s)) & b;
-                y = (y | (y << s)) & b;
-            }
-            const pixels: u16 = @truncate(x | (y << 1));
-            self.fifo_bg.push_row(pixels);
-            self.fetch_tile_x += 1;
-
-            break :st .GetTile;
-        },
-    };
-}
-
-inline fn tile_y(self: *const PPU) u16 {
-    return self.tilemap_y() % 8; // 8 scanlines (rows) per tile
-}
-
-inline fn tile_offset(self: *const PPU) u16 {
-    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
-    const index: u16 = switch (lcdc.BWAddressingMode) { // LCDC.4
-        0 => @bitCast(@as(i16, 0x100) + @as(i8, @bitCast(self.fetch_tile_id))),
-        1 => self.fetch_tile_id, // NOTE: OBJ will always use this addressing
-    };
-
-    return index * 16 + self.tile_y() * 2;
-}
-
-inline fn tilemap_y(self: *const PPU) u8 {
-    //return self.R[R_LY]; // from top-left only
-    return self.R[R_SCY] +% self.R[R_LY]; // from screen y
-}
-
-// NOTE: for now, assuming tilemap1 (0x9800)
-inline fn tilemap_offset(self: *const PPU) u16 {
-    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
-    const in_window = self.scanline_in_window();
-    const should_draw_window = (@intFromBool(lcdc.WEnable) & lcdc.WTileMap & @intFromBool(in_window));
-    const use_map2 = should_draw_window | (lcdc.BTileMap & @intFromBool(!in_window));
-    const base: u16 = 0x1800 + 0x400 * @as(u16, use_map2);
-
-    const start = @as(u16, self.tilemap_y()) / 8 * 32; // 32 tiles per tilemap row
-    const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
-    return base + start + x_off;
-}
-
-inline fn scanline_in_window(self: *const PPU) bool {
-    return (self.LX >= self.R[R_WX] and
-        self.LX < self.R[R_WX] + 160 and
-        self.R[R_LY] >= self.R[R_WY] and
-        self.R[R_LY] < self.R[R_WY] + 144);
 }
 
 //------------------------------------------------------------------------------
