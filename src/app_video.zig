@@ -87,14 +87,8 @@ pub fn update_tiles(self: *const Video) void {
 
         const bi_base = buf_row * 1024 + buf_row_tile * 8; // row * row_stride(16*64) + row_x_start
         for (0..8) |tile_y| {
-            // https://graphics.stanford.edu/~seander/bithacks.html#InterleaveBMN
-            var bits1: u32 = self.ppu.RAM[vram_offset + tile_y * 2 + 0];
-            var bits2: u32 = self.ppu.RAM[vram_offset + tile_y * 2 + 1];
-            inline for ([4]u32{ 0x00FF00FF, 0x0F0F0F0F, 0x33333333, 0x55555555 }, [4]u5{ 8, 4, 2, 1 }) |b, s| {
-                bits1 = (bits1 | (bits1 << s)) & b;
-                bits2 = (bits2 | (bits2 << s)) & b;
-            }
-            const tile_row_pixels: u16 = @truncate(bits1 | (bits2 << 1));
+            const ram_i = vram_offset + tile_y * 2;
+            const tile_row_pixels = PPU.interleave_u8(self.ppu.RAM[ram_i + 0], self.ppu.RAM[ram_i + 1]);
 
             const y_stride_total = 128 * tile_y; // pixels(8) * row_tiles(16) * y
             inline for (0..8) |i| {
