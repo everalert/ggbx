@@ -31,8 +31,9 @@ fetch_clock: u16,
 fetch_data: u16,
 fetch_tile_id: u8,
 fetch_tile_x: u8,
-fifo_bg: PixelFifo, // background
 fifo_ob: PixelFifo, // object/sprite
+fifo_bg: PixelFifo, // background
+fifo_bg_has_window_tiles: bool,
 
 pub const R_LCDC = 0;
 pub const R_STAT = 1;
@@ -82,31 +83,6 @@ const PixelFifo = struct {
     }
 };
 
-const LCDSTAT = packed struct(u8) {
-    Mode: u2,
-    LYC: bool,
-    SelectMode0: bool,
-    SelectMode1: bool,
-    SelectMode2: bool,
-    SelectLYC: bool,
-    _: u1,
-};
-
-fn stat_get(self: *const PPU) LCDSTAT {
-    var stat: LCDSTAT = @bitCast(self.R[R_STAT] & 0b01111000);
-    stat.LYC = self.R[R_LY] == self.R[R_LYC];
-    stat.Mode = @intFromEnum(self.mode) * @intFromBool(self.Enabled);
-    return stat;
-}
-
-inline fn stat_read(self: *const PPU) u8 {
-    return @bitCast(self.stat_get());
-}
-
-fn stat_write(self: *PPU, value: u8) void {
-    self.R[R_STAT] = value & 0b01111000;
-}
-
 // W=Window
 // B=Background
 // O=OBJ/Sprite
@@ -120,6 +96,31 @@ const LCDC = packed struct(u8) {
     WTileMap: u1,
     Enable: bool,
 };
+
+const STAT = packed struct(u8) {
+    Mode: u2,
+    LYC: bool,
+    SelectMode0: bool,
+    SelectMode1: bool,
+    SelectMode2: bool,
+    SelectLYC: bool,
+    _: u1,
+};
+
+fn stat_get(self: *const PPU) STAT {
+    var stat: STAT = @bitCast(self.R[R_STAT] & 0b01111000);
+    stat.LYC = self.R[R_LY] == self.R[R_LYC];
+    stat.Mode = @intFromEnum(self.mode) * @intFromBool(self.Enabled);
+    return stat;
+}
+
+inline fn stat_read(self: *const PPU) u8 {
+    return @bitCast(self.stat_get());
+}
+
+fn stat_write(self: *PPU, value: u8) void {
+    self.R[R_STAT] = value & 0b01111000;
+}
 
 pub const VTable = struct {
     put_pixel: *const fn (ppu: *PPU, x: u8, y: u8, rgb: u24) void,
@@ -165,6 +166,7 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_tile_x = 0,
         .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
         .fifo_ob = std.mem.zeroInit(PixelFifo, .{}),
+        .fifo_bg_has_window_tiles = false,
         .int_stat = false,
     };
 }
@@ -394,14 +396,22 @@ inline fn tilemap_y(self: *const PPU) u8 {
 
 // NOTE: for now, assuming tilemap1 (0x9800)
 inline fn tilemap_offset(self: *const PPU) u16 {
-    //const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
-    //const use_map2 = if (lcdc.WEnable) lcdc.WTileMap else lcdc.BTileMap;
-    //const base: u16 = 0x1800 + 0x400 * @as(u16, use_map2); // NOTE: works, but not sufficient
-    const base: u16 = 0x1800;
+    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
+    const in_window = self.scanline_in_window();
+    const should_draw_window = (@intFromBool(lcdc.WEnable) & lcdc.WTileMap & @intFromBool(in_window));
+    const use_map2 = should_draw_window | (lcdc.BTileMap & @intFromBool(!in_window));
+    const base: u16 = 0x1800 + 0x400 * @as(u16, use_map2);
 
     const start = @as(u16, self.tilemap_y()) / 8 * 32; // 32 tiles per tilemap row
     const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
     return base + start + x_off;
+}
+
+inline fn scanline_in_window(self: *const PPU) bool {
+    return (self.LX >= self.R[R_WX] and
+        self.LX < self.R[R_WX] + 160 and
+        self.R[R_LY] >= self.R[R_WY] and
+        self.R[R_LY] < self.R[R_WY] + 144);
 }
 
 //------------------------------------------------------------------------------
