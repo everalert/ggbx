@@ -151,3 +151,9 @@ fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
 //pub const MBC_MBC1M = struct {};
 //pub const MBC_EMS = struct {};
 //pub const MBC_WisdomTree = struct {};
+
+//------------------------------------------------------------------------------
+
+test {
+    std.testing.refAllDecls(Cart);
+}

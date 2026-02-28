@@ -39,7 +39,7 @@ fn run_tests(passed: *usize, total: *usize) !void {
             if (!ins_passed) continue; // only advance reader if already failed
 
             var mem: Memory.FlatMemory = .init(&RAM);
-            var cpu: Processor = .init(&mem.memory, &PPU.NullPPU);
+            var cpu: Processor = .init(&mem.memory);
             case.setup(&cpu);
 
             // m-cycles -> t-cycle ticks
@@ -360,3 +360,11 @@ const TestFormatJSON = struct {
 
     pub const CPUState = struct { a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, h: u8, l: u8, pc: u16, sp: u16, ime: u8 = 0, ie: u8 = 0, ei: u8 = 0, ram: []const [2]usize };
 };
+
+//------------------------------------------------------------------------------
+
+test {
+    std.testing.refAllDecls(@This());
+    std.testing.refAllDecls(TestFormatBinary);
+    std.testing.refAllDecls(TestFormatJSON);
+}

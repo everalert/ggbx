@@ -775,3 +775,9 @@ pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void 
     );
     try writer.print(")", .{});
 }
+
+//------------------------------------------------------------------------------
+
+test {
+    std.testing.refAllDecls(Processor);
+}

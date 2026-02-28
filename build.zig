@@ -129,6 +129,8 @@ fn step_single_test(b: *Build, opts: *const GlobalOptions, testdef: TestDef) *St
 }
 
 fn step_all_tests(b: *Build, opts: *const GlobalOptions) void {
+    const step = b.step("test", "Run all tests");
+
     _ = step_test_build_singlestep_bin(b, opts);
 
     const singlestep_imports = EMBED_MAP.make_embed_modules(b, &EMBED_MAP.TEST_MAP_SINGLESTEP);
@@ -139,6 +141,23 @@ fn step_all_tests(b: *Build, opts: *const GlobalOptions) void {
         .imports = singlestep_imports,
     });
     b.path(EMBED_MAP.TEST_MAP_SINGLESTEP_BIN_PATH).addStepDependencies(step_singlestep);
+    step.dependOn(step_singlestep);
+
+    const step_gb = step_single_test(b, opts, .{
+        .name = "test-gb",
+        .desc = "Run game boy core tests",
+        .entry = "src/gb.zig",
+        .imports = &.{},
+    });
+    step.dependOn(step_gb);
+
+    //const step_app = step_single_test(b, opts, .{
+    //    .name = "test-app",
+    //    .desc = "Run app tests",
+    //    .entry = "src/main.zig",
+    //    .imports = &.{},
+    //});
+    //step.dependOn(step_app);
 }
 
 /// returns the run step of the file generator, not the custom build step

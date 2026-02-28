@@ -192,10 +192,7 @@ pub fn main() !void {
 }
 
 test {
-    _ = @import("gb_instruction.zig");
-    _ = @import("gb_processor.zig");
-    _ = @import("gb_memory.zig");
-    _ = @import("gb_ppu.zig");
-
+    std.testing.refAllDecls(@This());
+    _ = @import("gb.zig");
     _ = @import("gb_test_singlestep.zig");
 }

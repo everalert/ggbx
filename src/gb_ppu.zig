@@ -412,5 +412,12 @@ inline fn tilemap_offset(self: *const PPU) u16 {
 
 //------------------------------------------------------------------------------
 
+// TODO: remove? not actually ref'd by tests now, because CPU doesn't ref PPU
 // TODO: make it functionally inert, not just a memory filler
 pub var NullPPU: PPU = .init(&VTable.NullVtbl);
+
+//------------------------------------------------------------------------------
+
+test {
+    std.testing.refAllDecls(PPU);
+}

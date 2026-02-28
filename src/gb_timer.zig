@@ -89,3 +89,9 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
         else => unreachable,
     }
 }
+
+//------------------------------------------------------------------------------
+
+test {
+    std.testing.refAllDecls(Timer);
+}

@@ -246,3 +246,9 @@ pub const FlatMemory = struct {
         self.RAM[addr] = value;
     }
 };
+
+//------------------------------------------------------------------------------
+
+test {
+    std.testing.refAllDecls(Memory);
+}
