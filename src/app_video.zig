@@ -65,10 +65,14 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
 pub fn draw_screen(self: *const Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {
     draw(r, self.texture_screen, x, y, s);
 }
+
 pub fn draw_tiles(self: *const Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {
     self.update_tiles();
     draw(r, self.texture_vram_tiles, x, y, s);
 }
+
+// TODO: opt to draw screen position overlay
+// TODO: opt to draw window position overlay
 pub fn draw_tilemaps(self: *const Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {
     self.update_tilemaps();
     draw(r, self.texture_vram_maps, x, y, s);

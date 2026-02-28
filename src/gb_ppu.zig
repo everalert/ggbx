@@ -399,14 +399,8 @@ inline fn tilemap_offset(self: *const PPU) u16 {
     //const base: u16 = 0x1800 + 0x400 * @as(u16, use_map2); // NOTE: works, but not sufficient
     const base: u16 = 0x1800;
 
-    //const map_x: u16 = self.R[R_SCX] +% self.fetch_tile_x;
-    //const map_y: u16 = self.tilemap_y();
-    //const map_i: u16 = map_y / 8 * 32 + map_x / 8;
-    //return base + map_i;
-    //if (self.R[R_SCX] > 0) std.log.debug("tilemap_offset  SCX:{d}", .{self.R[R_SCX]});
     const start = @as(u16, self.tilemap_y()) / 8 * 32; // 32 tiles per tilemap row
-    //const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
-    const x_off = (self.fetch_tile_x) % 32; // 32 tiles per tilemap row
+    const x_off = (self.R[R_SCX] / 8 + self.fetch_tile_x) % 32; // 32 tiles per tilemap row
     return base + start + x_off;
 }
 
