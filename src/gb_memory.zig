@@ -9,9 +9,15 @@ const assert = std.debug.assert;
 
 const Processor = @import("gb_processor.zig");
 const PPU = @import("gb_ppu.zig");
+const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
 
 vtbl: *const VTable,
+
+// t-cycle tick
+pub inline fn tick(self: *Memory) void {
+    self.vtbl.tick(self);
+}
 
 pub inline fn read(self: *Memory, addr: u16) u8 {
     return self.vtbl.read(self, addr);
@@ -48,13 +54,17 @@ inline fn send_irq(self: *Memory, index: u3) void {
 }
 
 pub const VTable = struct {
+    tick: *const fn (m: *Memory) void,
     read: *const fn (m: *Memory, addr: u16) u8,
     write: *const fn (m: *Memory, addr: u16, value: u8) void,
 
     pub const NullVtbl = VTable{
+        .tick = null_tick,
         .read = null_read,
         .write = null_write,
     };
+
+    fn null_tick(_: *Memory) void {}
 
     fn null_read(_: *Memory, _: u16) u8 {
         return 0xFF;
@@ -82,30 +92,39 @@ pub const StandardMemory = struct {
 
     CPU: *Processor,
     PPU: *PPU,
+    Timer: *Timer,
     Cart: *Cart,
     WRAM: []u8,
     BOOT: []const u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
 
-    pub fn init(cpu: *Processor, ppu: *PPU, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
+    pub fn init(cpu: *Processor, ppu: *PPU, timer: *Timer, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
         assert(wram.len == 0x2000);
         assert(boot.len == 0x100);
-        return std.mem.zeroInit(StandardMemory, .{
+        return StandardMemory{
+            .memory = .{ .vtbl = &MemoryVtbl },
+            .bus = .{ .vtbl = &FallbackBusIOVtbl },
             .CPU = cpu,
             .PPU = ppu,
+            .Timer = timer,
             .Cart = cart,
             .WRAM = wram,
             .BOOT = boot,
             .IOREG = std.mem.zeroes([0x100]u8),
-            .memory = .{ .vtbl = &MemoryVtbl },
-            .bus = .{ .vtbl = &FallbackBusIOVtbl },
-        });
+        };
     }
 
     const MemoryVtbl: VTable = .{
+        .tick = StandardMemory.tick,
         .read = StandardMemory.read,
         .write = StandardMemory.write,
     };
+
+    fn tick(m: *Memory) void {
+        const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
+        self.PPU.tick();
+        self.Timer.tick();
+    }
 
     fn read(m: *Memory, addr: u16) u8 {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
@@ -128,6 +147,7 @@ pub const StandardMemory = struct {
             0xA000...0xBFFF => &self.Cart.bus, // SRAM
             0x8000...0x9FFF => &self.PPU.bus, // VRAM
             0xFE00...0xFE9F => &self.PPU.bus, // OAM
+            0xFF04...0xFF07 => &self.Timer.bus, // DIV/Timer
             0xFF40...0xFF4B => &self.PPU.bus, // PPU/LCD Registers
             else => &self.bus,
         };
@@ -145,15 +165,21 @@ pub const StandardMemory = struct {
     fn internal_read(b: *BusIO, addr: u16) u8 {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("bus", b));
 
-        if (addr < 0x100) return self.BOOT[addr];
-        return if (self.internal_map(addr)) |p| p.* else 0xFF;
+        return switch (addr) {
+            0x0000...0x00FF => self.BOOT[addr],
+            else => if (self.internal_map(addr)) |p| p.* else 0xFF,
+        };
     }
 
     fn internal_write(b: *BusIO, addr: u16, value: u8) void {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("bus", b));
 
-        if (addr < 0x100) return;
-        if (self.internal_map(addr)) |p| p.* = value;
+        switch (addr) {
+            0x0000...0x00FF => return,
+            else => {
+                if (self.internal_map(addr)) |p| p.* = value;
+            },
+        }
     }
 
     // TODO: really need to ditch this and use read/write callbacks for different
@@ -170,7 +196,8 @@ pub const StandardMemory = struct {
             0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
             0xFF00 => null, // TODO: impl joypad
-            0xFF01...0xFF3F => &self.IOREG[addr & 0xFF],
+            0xFF01...0xFF03 => &self.IOREG[addr & 0xFF],
+            0xFF08...0xFF3F => &self.IOREG[addr & 0xFF],
             0xFF4C...0xFFFE => &self.IOREG[addr & 0xFF],
             0xFFFF => &self.CPU.IE, // FIXME: confirm mapping direct to cpu reg is actually correct
             // implemented elsewhere
@@ -179,6 +206,7 @@ pub const StandardMemory = struct {
             0xA000...0xBFFF, // SRAM
             0x8000...0x9FFF, // VRAM
             0xFE00...0xFE9F, // OAM
+            0xFF04...0xFF07, // Timer
             0xFF40...0xFF4B, // PPU/LCD Registers
             => panic("memory region fallback mapping illegal ({X:0>4})", .{addr}),
         };
@@ -193,6 +221,7 @@ pub const FlatMemory = struct {
     memory: Memory,
 
     const vtbl: VTable = .{
+        .tick = VTable.null_tick,
         .read = FlatMemory.read,
         .write = FlatMemory.write,
     };
@@ -207,13 +236,13 @@ pub const FlatMemory = struct {
         };
     }
 
-    fn write(m: *Memory, addr: u16, value: u8) void {
-        const self: *FlatMemory = @alignCast(@fieldParentPtr("memory", m));
-        self.RAM[addr] = value;
-    }
-
     fn read(m: *Memory, addr: u16) u8 {
         const self: *FlatMemory = @alignCast(@fieldParentPtr("memory", m));
         return self.RAM[addr];
+    }
+
+    fn write(m: *Memory, addr: u16, value: u8) void {
+        const self: *FlatMemory = @alignCast(@fieldParentPtr("memory", m));
+        self.RAM[addr] = value;
     }
 };

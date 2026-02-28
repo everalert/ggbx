@@ -181,7 +181,6 @@ fn ppu_send_irq_vblank(ppu: *PPU) void {
 }
 
 fn ppu_send_irq_stat(ppu: *PPU) void {
-    std.log.debug("ppu_send_irq_stat", .{});
     const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
     self.memory.send_irq_stat();
 }

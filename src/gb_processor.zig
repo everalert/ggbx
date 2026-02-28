@@ -6,10 +6,8 @@ const panic = std.debug.panic;
 
 const Instruction = @import("gb_instruction.zig");
 const Memory = @import("gb_memory.zig");
-const PPU = @import("gb_ppu.zig");
 
 memory: *Memory,
-ppu: *PPU,
 mcycle_queue: usize, // FIXME: remove this, do timing entirely through bus emu
 
 // register file
@@ -27,78 +25,8 @@ Stopped: bool,
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
 
-pub fn init(memory: *Memory, ppu: *PPU) Processor {
-    return std.mem.zeroInit(Processor, .{ .memory = memory, .ppu = ppu });
-}
-
-// TODO: verify bit order is correct
-pub const Flags = packed struct(u8) {
-    _: u4,
-    C: bool,
-    H: bool,
-    N: bool,
-    Z: bool,
-
-    pub fn cond(self: Flags, cc: Instruction.CC) bool {
-        return switch (cc) {
-            .Z => self.Z,
-            .NZ => !self.Z,
-            .C => self.C,
-            .NC => !self.C,
-        };
-    }
-    pub fn format(self: Flags, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-        try writer.print(
-            "{s}{s}{s}{s}{b:0>4}",
-            .{
-                if (self.Z) "Z" else "0",
-                if (self.N) "N" else "0",
-                if (self.H) "H" else "0",
-                if (self.C) "C" else "0",
-                self._,
-            },
-        );
-    }
-};
-
-inline fn BC(self: *Processor) *u16 {
-    return @alignCast(std.mem.bytesAsValue(u16, self.R[0..1]));
-}
-
-inline fn BCw(self: *Processor, value: u16) void {
-    self.BC().* = std.mem.nativeToBig(u16, value);
-}
-
-inline fn BCr(self: *Processor) u16 {
-    return std.mem.bigToNative(u16, self.BC().*);
-}
-
-inline fn DE(self: *Processor) *u16 {
-    return @alignCast(std.mem.bytesAsValue(u16, self.R[2..3]));
-}
-
-inline fn DEw(self: *Processor, value: u16) void {
-    self.DE().* = std.mem.nativeToBig(u16, value);
-}
-
-inline fn DEr(self: *Processor) u16 {
-    return std.mem.bigToNative(u16, self.DE().*);
-}
-
-inline fn HL(self: *Processor) *u16 {
-    return @alignCast(std.mem.bytesAsValue(u16, self.R[4..5]));
-}
-
-inline fn HLw(self: *Processor, value: u16) void {
-    self.HL().* = std.mem.nativeToBig(u16, value);
-}
-
-inline fn HLr(self: *Processor) u16 {
-    return std.mem.bigToNative(u16, self.HL().*);
-}
-
-inline fn F(self: *Processor) *Flags {
-    return @ptrCast(&self.R[6]);
+pub fn init(memory: *Memory) Processor {
+    return std.mem.zeroInit(Processor, .{ .memory = memory });
 }
 
 // TODO: delay setting IME=true until m-cycle after EI instruction (but not when disabling with DI)
@@ -126,8 +54,8 @@ pub fn tick(self: *Processor) !void {
         self.Stopped = false;
     }
 
-    // TODO: move to bus
-    defer self.ppu.tick();
+    // TODO: call cpu tick from bus/memory instead
+    self.memory.tick();
 
     self.ClockCycle += 1;
     if (self.ClockCycle % 4 == 0) self.mcycle_queue -|= 1;
@@ -560,6 +488,7 @@ pub fn tick(self: *Processor) !void {
             self.mcycle_queue += 4;
         },
         .STOP => {
+            self.memory.write(0xFF04, 0); // STOP resets DIV
             self.Stopped = true;
         },
         .HALT => {
@@ -570,6 +499,8 @@ pub fn tick(self: *Processor) !void {
         .NOIMPL => unreachable, // all implemented
     }
 }
+
+//------------------------------------------------------------------------------
 
 pub inline fn read_pc(self: *Processor) u8 {
     defer self.PC +%= 1;
@@ -751,6 +682,80 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
         else => unreachable,
     }
 }
+
+//------------------------------------------------------------------------------
+
+inline fn BC(self: *Processor) *u16 {
+    return @alignCast(std.mem.bytesAsValue(u16, self.R[0..1]));
+}
+
+inline fn BCw(self: *Processor, value: u16) void {
+    self.BC().* = std.mem.nativeToBig(u16, value);
+}
+
+inline fn BCr(self: *Processor) u16 {
+    return std.mem.bigToNative(u16, self.BC().*);
+}
+
+inline fn DE(self: *Processor) *u16 {
+    return @alignCast(std.mem.bytesAsValue(u16, self.R[2..3]));
+}
+
+inline fn DEw(self: *Processor, value: u16) void {
+    self.DE().* = std.mem.nativeToBig(u16, value);
+}
+
+inline fn DEr(self: *Processor) u16 {
+    return std.mem.bigToNative(u16, self.DE().*);
+}
+
+inline fn HL(self: *Processor) *u16 {
+    return @alignCast(std.mem.bytesAsValue(u16, self.R[4..5]));
+}
+
+inline fn HLw(self: *Processor, value: u16) void {
+    self.HL().* = std.mem.nativeToBig(u16, value);
+}
+
+inline fn HLr(self: *Processor) u16 {
+    return std.mem.bigToNative(u16, self.HL().*);
+}
+
+inline fn F(self: *Processor) *Flags {
+    return @ptrCast(&self.R[6]);
+}
+
+pub const Flags = packed struct(u8) {
+    _: u4,
+    C: bool,
+    H: bool,
+    N: bool,
+    Z: bool,
+
+    pub fn cond(self: Flags, cc: Instruction.CC) bool {
+        return switch (cc) {
+            .Z => self.Z,
+            .NZ => !self.Z,
+            .C => self.C,
+            .NC => !self.C,
+        };
+    }
+
+    pub fn format(self: Flags, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        try writer.print(
+            "{s}{s}{s}{s}{b:0>4}",
+            .{
+                if (self.Z) "Z" else "0",
+                if (self.N) "N" else "0",
+                if (self.H) "H" else "0",
+                if (self.C) "C" else "0",
+                self._,
+            },
+        );
+    }
+};
+
+//------------------------------------------------------------------------------
 
 pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.print("CPU(", .{});

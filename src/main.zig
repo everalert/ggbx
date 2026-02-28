@@ -10,6 +10,7 @@ const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 const Processor = @import("gb_processor.zig");
 const Memory = @import("gb_memory.zig");
 const PPU = @import("gb_ppu.zig");
+const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
 
 const Video = @import("app_video.zig");
@@ -18,10 +19,11 @@ const BOOT = @embedFile("boot-dmg");
 // test roms
 //const GAME = @embedFile("game-dmg-acid2");
 //const GAME = @embedFile("game-blargg-cpu-instrs");
-const GAME = @embedFile("game-bully");
+//const GAME = @embedFile("game-bully");
 // games
-//const GAME = @embedFile("game-mario");
+const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-tetris");
+//const GAME = @embedFile("game-zelda");
 
 var ERAM = std.mem.zeroes([0x8000]u8); // 0x8000 = enough ram for MBC1
 var WRAM = std.mem.zeroes([0x2000]u8);
@@ -70,6 +72,7 @@ const App = struct {
 
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
+    gb_timer: Timer,
     gb_cart: Cart, // TODO: relocate
 
     debug_step_enabled: bool,
@@ -92,8 +95,13 @@ const App = struct {
         // APP
 
         self.gb_cart = .init_auto(GAME, &ERAM);
-        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_cart, &WRAM, BOOT);
-        self.gb_cpu = .init(&self.gb_memory.memory, &self.rd.gb_video.ppu);
+        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_timer, &self.gb_cart, &WRAM, BOOT);
+        self.gb_cpu = .init(&self.gb_memory.memory);
+        self.gb_timer = .init(&self.gb_memory.memory);
+
+        // FIXME: remove, for testing
+        // skip boot sequence for now
+        //while (self.gb_cpu.PC != 0x100) try self.gb_cpu.tick();
 
         self.debug_step_enabled = false;
         self.debug_step_once = false;
@@ -146,10 +154,6 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
 
 pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     const rd = &app.rd;
-
-    // FIXME: remove, for testing
-    // skip boot sequence for now
-    while (app.gb_cpu.ClockCycle < 23385028) try app.gb_cpu.tick();
 
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));

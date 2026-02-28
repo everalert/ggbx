@@ -48,18 +48,33 @@ pub const ROM_MAP_BOOT = [_]EmbedMap{
 };
 // zig fmt: on
 
-// zig fmt: off
 /// no help on finding game roms, sorry
 pub const ROM_MAP_GAME = [_]EmbedMap{
-    .{ "game-tetris",            ".games/Tetris (Japan) (En).gb" }, // checksum: 63F9407D
-    .{ "game-mario",             ".games/Super Mario Land (World).gb" }, // checksum: 90776841
-    .{ "game-drmario",           ".games/Dr. Mario (World).gb" }, // checksum: 10C98DD1
+    .{
+        "game-tetris",
+        ".games/Tetris (Japan) (En).gb",
+    }, // checksum: 63F9407D
+    .{
+        "game-mario",
+        ".games/Super Mario Land (World).gb",
+    }, // checksum: 90776841
+    .{
+        "game-drmario",
+        ".games/Dr. Mario (World).gb",
+    }, // checksum: 10C98DD1
+    .{
+        "game-zelda",
+        ".games/Zelda no Densetsu - Yume o Miru Shima (Japan).gb",
+    }, // checksum: 39A6684E
+    .{
+        "game-pokemon",
+        ".games/Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced).gb",
+    }, // checksum: 7D527D62
     // temporary embedding of test roms so i can make golden files manually
-    .{ "game-dmg-acid2",         ".testing/suite/dmg-acid2/dmg-acid2.gb" },
+    .{ "game-dmg-acid2", ".testing/suite/dmg-acid2/dmg-acid2.gb" },
     .{ "game-blargg-cpu-instrs", ".testing/suite/blargg/cpu_instrs/cpu_instrs.gb" },
-    .{ "game-bully",             ".testing/suite/bully/bully.gb" },
+    .{ "game-bully", ".testing/suite/bully/bully.gb" },
 };
-// zig fmt: on
 
 // TODO: some kind of test definition that can be used to setup the right gameboy
 // configuration wrt CPU version etc.
