@@ -19,6 +19,8 @@ bus: BusIO,
 RAM: [0x2000]u8,
 OAM: [0xA0]u8,
 R: [0x0C]u8,
+LCDC: FlagLCDC,
+STAT: FlagSTAT,
 Enabled: bool,
 
 LX: u8,
@@ -34,6 +36,7 @@ fifo_ob: PixelFifo, // object/sprite
 fifo_bg: PixelFifo, // background
 fifo_bg_mode: enum(u1) { background, window },
 fifo_shifter_x: u8,
+fifo_shifted_tiles: u8,
 frame_window_y: u8,
 frame_window_y_seen: bool,
 
@@ -88,7 +91,7 @@ const PixelFifo = struct {
 // W=Window
 // B=Background
 // O=OBJ/Sprite
-const LCDC = packed struct(u8) {
+const FlagLCDC = packed struct(u8) {
     BWEnable: bool,
     OEnable: bool,
     OSize: bool,
@@ -97,9 +100,11 @@ const LCDC = packed struct(u8) {
     WEnable: bool,
     WTileMap: u1,
     Enable: bool,
+
+    const init: FlagLCDC = @bitCast(@as(u8, 0));
 };
 
-const STAT = packed struct(u8) {
+const FlagSTAT = packed struct(u8) {
     Mode: u2,
     LYC: bool,
     SelectMode0: bool,
@@ -107,21 +112,18 @@ const STAT = packed struct(u8) {
     SelectMode2: bool,
     SelectLYC: bool,
     _: u1,
+
+    const init: FlagSTAT = @bitCast(@as(u8, 0));
 };
 
-fn stat_get(self: *const PPU) STAT {
-    var stat: STAT = @bitCast(self.R[R_STAT] & 0b01111000);
-    stat.LYC = self.R[R_LY] == self.R[R_LYC];
-    stat.Mode = @intFromEnum(self.mode) * @intFromBool(self.Enabled);
-    return stat;
-}
-
-inline fn stat_read(self: *const PPU) u8 {
-    return @bitCast(self.stat_get());
+fn stat_get(self: *PPU) FlagSTAT {
+    self.STAT.LYC = self.R[R_LY] == self.R[R_LYC];
+    self.STAT.Mode = @intFromEnum(self.mode) * @intFromBool(self.Enabled);
+    return self.STAT;
 }
 
 fn stat_write(self: *PPU, value: u8) void {
-    self.R[R_STAT] = value & 0b01111000;
+    self.STAT = @bitCast(value & 0b01111000);
 }
 
 pub const VTable = struct {
@@ -154,6 +156,8 @@ pub fn init(vtbl: *const VTable) PPU {
         .R = std.mem.zeroes([0xC]u8),
         .RAM = std.mem.zeroes([0x2000]u8),
         .OAM = std.mem.zeroes([0xA0]u8),
+        .LCDC = .init,
+        .STAT = .init,
         .Enabled = true,
         .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
@@ -166,8 +170,9 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_data = 0,
         .fetch_tile_id = 0,
         .fifo_shifter_x = 0,
-        .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
+        .fifo_shifted_tiles = 0,
         .fifo_ob = std.mem.zeroInit(PixelFifo, .{}),
+        .fifo_bg = std.mem.zeroInit(PixelFifo, .{}),
         .fifo_bg_mode = .background,
         .frame_window_y = 0,
         .frame_window_y_seen = false,
@@ -238,15 +243,16 @@ inline fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
     if (self.fifo_bg_mode == .window) self.frame_window_y += 1;
+    self.fifo_bg_mode = .background;
+    self.fifo_bg.reset();
+    self.fifo_ob.reset();
+    self.fifo_shifter_x = 0;
+    self.fifo_shifted_tiles = 0;
     self.fetch_state = .GetTile;
     self.fetch_clock = 0;
     self.fetch_data = 0;
-    self.fifo_shifter_x = 0;
-    self.fifo_bg_mode = .background;
     self.LX = 0;
     self.LX_discard = self.R[R_SCX] % 8;
-    self.fifo_bg.reset();
-    self.fifo_ob.reset();
     self.vtbl.cb_hblank(self);
     return .HBlank;
 }
@@ -271,19 +277,22 @@ fn fifo_push(self: *PPU) void {
         return;
     }
 
-    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
-    const ci = if (lcdc.BWEnable) (self.R[R_BGP] >> (px * 2)) & 0b11 else 0;
+    const ci = if (self.LCDC.BWEnable) (self.R[R_BGP] >> (px * 2)) & 0b11 else 0;
     self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
     self.LX += 1;
+    self.fifo_shifter_x += 1;
 
-    const cond_enable = lcdc.WEnable;
-    const cond_y = self.frame_window_y_seen;
-    const cond_x = self.fifo_shifter_x + 7 >= self.R[R_WX];
-    if (cond_enable and cond_x and cond_y) {
-        self.fifo_shifter_x = 0;
-        self.fetch_state = .GetTile;
-        self.fifo_bg_mode = .window;
-        self.fifo_bg.reset();
+    if (self.fifo_bg_mode == .background) {
+        const cond_enable = self.LCDC.WEnable;
+        const cond_y = self.frame_window_y_seen;
+        const cond_x = self.fifo_shifter_x + 7 >= self.R[R_WX];
+        if (cond_enable and cond_x and cond_y) {
+            self.fifo_shifted_tiles = 0;
+            self.fifo_shifter_x = 0;
+            self.fetch_state = .GetTile;
+            self.fifo_bg_mode = .window;
+            self.fifo_bg.reset();
+        }
     }
 }
 
@@ -322,7 +331,7 @@ fn fifo_fetch(self: *PPU) void {
             }
             const pixels: u16 = @truncate(x | (y << 1));
             self.fifo_bg.push_row(pixels);
-            self.fifo_shifter_x += 1;
+            self.fifo_shifted_tiles += 1;
 
             break :st .GetTile;
         },
@@ -334,8 +343,7 @@ inline fn tile_y(self: *PPU) u16 {
 }
 
 inline fn tile_offset(self: *PPU) u16 {
-    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
-    const index: u16 = switch (lcdc.BWAddressingMode) { // LCDC.4
+    const index: u16 = switch (self.LCDC.BWAddressingMode) { // LCDC.4
         0 => @bitCast(@as(i16, 0x100) + @as(i8, @bitCast(self.fetch_tile_id))),
         1 => self.fetch_tile_id, // NOTE: OBJ will always use this addressing
     };
@@ -353,10 +361,9 @@ inline fn tilemap_y(self: *const PPU) u8 {
 inline fn tilemap_offset(self: *PPU) u16 {
     const index = @as(u16, self.tilemap_y()) / 8 * 32;
 
-    const lcdc: LCDC = @bitCast(self.R[R_LCDC]);
     const offset, const map2 = switch (self.fifo_bg_mode) {
-        .background => .{ (self.R[R_SCX] / 8 + self.fifo_shifter_x) % 32, lcdc.BTileMap },
-        .window => .{ self.fifo_shifter_x % 32, lcdc.WTileMap },
+        .background => .{ (self.R[R_SCX] / 8 + self.fifo_shifted_tiles) % 32, self.LCDC.BTileMap },
+        .window => .{ self.fifo_shifted_tiles % 32, self.LCDC.WTileMap },
     };
 
     return 0x1800 + 0x400 * @as(u16, map2) + index + offset;
@@ -378,18 +385,18 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
     return switch (addr) {
         0x8000...0x9FFF => if (self.ram_accessible()) self.RAM[addr - 0x8000] else 0xFF,
         0xFE00...0xFE9F => if (self.oam_accessible()) self.OAM[addr - 0xFE00] else 0xFF,
-        0xFF40 => self.R[addr - 0xFF40],
-        0xFF41 => self.stat_read(),
-        0xFF42 => self.R[addr - 0xFF40],
-        0xFF43 => self.R[addr - 0xFF40],
-        0xFF44 => self.R[addr - 0xFF40],
-        0xFF45 => self.R[addr - 0xFF40],
-        0xFF46 => self.R[addr - 0xFF40],
-        0xFF47 => self.R[addr - 0xFF40],
-        0xFF48 => self.R[addr - 0xFF40],
-        0xFF49 => self.R[addr - 0xFF40],
-        0xFF4A => self.R[addr - 0xFF40],
-        0xFF4B => self.R[addr - 0xFF40],
+        0xFF40 => @bitCast(self.LCDC),
+        0xFF41 => @bitCast(self.stat_get()),
+        0xFF42 => self.R[R_SCY],
+        0xFF43 => self.R[R_SCX],
+        0xFF44 => self.R[R_LY],
+        0xFF45 => self.R[R_LYC],
+        0xFF46 => self.R[R_DMA],
+        0xFF47 => self.R[R_BGP],
+        0xFF48 => self.R[R_OBP0],
+        0xFF49 => self.R[R_OBP1],
+        0xFF4A => self.R[R_WY],
+        0xFF4B => self.R[R_WX],
         else => unreachable,
     };
 }
@@ -406,18 +413,18 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
         0xFE00...0xFE9F => if (self.oam_accessible()) {
             self.OAM[addr - 0xFE00] = value;
         },
-        0xFF40 => self.R[addr - 0xFF40] = value,
+        0xFF40 => self.LCDC = @bitCast(value),
         0xFF41 => self.stat_write(value),
-        0xFF42 => self.R[addr - 0xFF40] = value,
-        0xFF43 => self.R[addr - 0xFF40] = value,
+        0xFF42 => self.R[R_SCY] = value,
+        0xFF43 => self.R[R_SCX] = value,
         0xFF44 => {}, // LY is read-only
-        0xFF45 => self.R[addr - 0xFF40] = value,
-        0xFF46 => self.R[addr - 0xFF40] = value,
-        0xFF47 => self.R[addr - 0xFF40] = value, // BGP
-        0xFF48 => self.R[addr - 0xFF40] = value,
-        0xFF49 => self.R[addr - 0xFF40] = value,
-        0xFF4A => self.R[addr - 0xFF40] = value,
-        0xFF4B => self.R[addr - 0xFF40] = value,
+        0xFF45 => self.R[R_LYC] = value,
+        0xFF46 => self.R[R_DMA] = value,
+        0xFF47 => self.R[R_BGP] = value,
+        0xFF48 => self.R[R_OBP0] = value,
+        0xFF49 => self.R[R_OBP1] = value,
+        0xFF4A => self.R[R_WY] = value,
+        0xFF4B => self.R[R_WX] = value,
         else => unreachable,
     }
 }
