@@ -22,9 +22,9 @@ const GAME = @embedFile("game-dmg-acid2");
 //const GAME = @embedFile("game-bully");
 // games
 //const GAME = @embedFile("game-mario");
+//const GAME = @embedFile("game-zelda");
 //const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");
-//const GAME = @embedFile("game-zelda");
 
 var ERAM = std.mem.zeroes([0x8000]u8); // 0x8000 = enough ram for MBC1
 var WRAM = std.mem.zeroes([0x2000]u8);
@@ -79,6 +79,7 @@ const App = struct {
     debug_step_enabled: bool,
     debug_step_once: bool,
     debug_show_vram: bool,
+    debug_print: bool,
 
     pub fn init(self: *App) void {
         c.SDL_SetMainReady();
@@ -107,6 +108,7 @@ const App = struct {
         self.debug_step_enabled = false;
         self.debug_step_once = false;
         self.debug_show_vram = false;
+        self.debug_print = false;
     }
 
     pub fn deinit(self: *App) void {
@@ -145,6 +147,7 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
                 },
                 c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
                 c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
+                c.SDL_SCANCODE_P => app.debug_print = true,
                 else => {},
             }
         },
@@ -171,6 +174,17 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
         for (0..70224) |_| try app.gb_cpu.tick();
     }
     app.debug_step_once = false;
+
+    if (app.debug_print) {
+        std.log.debug("debug_print", .{});
+        std.debug.print("  oam_data  {any}\n", .{app.rd.gb_video.ppu.fetch_ob_oam_data});
+        for (0..20) |i| {
+            std.debug.print("  [{d:0>2}] {f}", .{ i, app.rd.gb_video.ppu.OAM[i] });
+            std.debug.print("    [{d:0>2}] {f}", .{ i + 20, app.rd.gb_video.ppu.OAM[i + 20] });
+            std.debug.print("\n", .{});
+        }
+    }
+    app.debug_print = false;
 
     rd.gb_video.draw_screen(rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {
