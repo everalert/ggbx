@@ -32,12 +32,14 @@ fetch_state: FetchState,
 fetch_mode: FetchMode,
 fetch_clock: u16,
 fetch_ob_fifo: PixelFifo, // object/sprite
+fetch_ob_tile: u8,
+fetch_ob_data: [2]u8,
 fetch_bg_fifo: PixelFifo, // background
 fetch_bg_fifo_mode: BFifoMode,
 fetch_bg_tile: u8,
 fetch_bg_data: [2]u8,
 fetch_shifter_x: u8,
-fetch_shifted_tiles: u8,
+fetch_bg_shifted_tiles: u8,
 fetch_discard: u8,
 frame_window_y: u8,
 frame_window_y_seen: bool,
@@ -45,6 +47,7 @@ frame_window_y_seen: bool,
 oam_data: [10]u8, // indices into OAM ([]Object)
 oam_count: u8,
 oam_search_index: u8,
+oam_current_object: u8,
 
 pub const R_LCDC = 0;
 pub const R_STAT = 1;
@@ -197,24 +200,28 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_bg_fifo = std.mem.zeroInit(PixelFifo, .{}),
         .fetch_bg_fifo_mode = .background,
         .fetch_ob_fifo = std.mem.zeroInit(PixelFifo, .{}),
+        .fetch_ob_tile = 0,
+        .fetch_ob_data = .{ 0, 0 },
         .fetch_shifter_x = 0,
-        .fetch_shifted_tiles = 0,
+        .fetch_bg_shifted_tiles = 0,
         .fetch_discard = 0,
         .frame_window_y = 0,
         .frame_window_y_seen = false,
         .oam_data = std.mem.zeroes([10]u8),
         .oam_count = 0,
         .oam_search_index = 0,
+        .oam_current_object = 0,
     };
 }
 
 // t-cycle tick
 pub fn tick(self: *PPU) void {
     // FIXME: doing it like this means the first t-cycle will skip h-clock 0
-    self.hclock = (self.hclock + 1) % 456;
-
-    if (self.hclock == 0)
-        self.R[R_LY] = (self.R[R_LY] + 1) % 154;
+    defer {
+        self.hclock = (self.hclock + 1) % 456;
+        if (self.hclock == 0)
+            self.R[R_LY] = (self.R[R_LY] + 1) % 154;
+    }
 
     const stat = self.stat_get();
     const new_int_stat: bool = (stat.SelectLYC and stat.LYC) or
@@ -266,31 +273,32 @@ pub fn tick(self: *PPU) void {
     };
 }
 
-inline fn line_transition_oam_search(self: *PPU) Mode {
+fn line_transition_oam_search(self: *PPU) Mode {
     // WY=LY condition only checked each line at start of OAM search
     self.frame_window_y_seen |= self.R[R_LY] == self.R[R_WY];
 
     self.oam_count = 0;
     self.oam_search_index = 0;
+    self.oam_current_object = 0;
 
     self.vtbl.cb_oam_search(self);
     return .OAMSearch;
 }
 
-inline fn line_transition_pixel_transfer(self: *PPU) Mode {
+fn line_transition_pixel_transfer(self: *PPU) Mode {
     assert(self.hclock == 80);
     self.vtbl.cb_pixel_transfer(self);
     return .PixelTransfer;
 }
 
-inline fn line_transition_hblank(self: *PPU) Mode {
+fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
     if (self.fetch_bg_fifo_mode == .window) self.frame_window_y += 1;
     self.fetch_bg_reset(.background);
+    self.fetch_bg_shifted_tiles = 0;
     self.fetch_ob_fifo.reset();
     self.fetch_shifter_x = 0;
-    self.fetch_shifted_tiles = 0;
     self.fetch_state = .GetTile;
     self.fetch_mode = .background;
     self.fetch_clock = 0;
@@ -300,7 +308,7 @@ inline fn line_transition_hblank(self: *PPU) Mode {
     return .HBlank;
 }
 
-inline fn line_transition_vblank(self: *PPU) Mode {
+fn line_transition_vblank(self: *PPU) Mode {
     self.vtbl.send_irq_vblank(self);
     self.vtbl.cb_vblank(self);
     return .VBlank;
@@ -314,13 +322,21 @@ inline fn line_transition_vblank(self: *PPU) Mode {
 fn fifo_push(self: *PPU) void {
     if (self.fetch_bg_fifo.len <= 8) return;
 
-    const px: u3 = self.fetch_bg_fifo.pop_one();
+    const px_bg: u3 = self.fetch_bg_fifo.pop_one();
+
     if (self.fetch_discard > 0) {
         self.fetch_discard -= 1;
         return;
     }
+    const px_ob: u3 = if (self.fetch_ob_fifo.len > 8) self.fetch_ob_fifo.pop_one() else 0;
 
-    const ci = if (self.LCDC.BWEnable) (self.R[R_BGP] >> (px * 2)) & 0b11 else 0;
+    // TODO: actually handle object priority like, at all
+    // TODO: actually handle object palette like, at all
+    const ci = if (px_ob > 0) blk: {
+        break :blk (self.R[R_OBP0] >> (px_ob * 2)) & 0b11;
+    } else blk: {
+        break :blk if (self.LCDC.BWEnable) (self.R[R_BGP] >> (px_bg * 2)) & 0b11 else 0;
+    };
     self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
     self.LX += 1;
     self.fetch_shifter_x += 1;
@@ -330,7 +346,7 @@ fn fifo_push(self: *PPU) void {
         const cond_y = self.frame_window_y_seen;
         const cond_x = self.fetch_shifter_x + 7 >= self.R[R_WX];
         if (cond_enable and cond_x and cond_y) {
-            self.fetch_shifted_tiles = 0; // FIXME: maybe batch with fetch_bg_reset?
+            self.fetch_bg_shifted_tiles = 0; // FIXME: maybe batch with fetch_bg_reset?
             self.fetch_shifter_x = 0; // FIXME: maybe batch with fetch_bg_reset?
             self.fetch_state = .GetTile; // FIXME: maybe batch with fetch_bg_reset?
             self.fetch_bg_reset(.window);
@@ -340,42 +356,100 @@ fn fifo_push(self: *PPU) void {
 
 fn fifo_fetch(self: *PPU) void {
     defer self.fetch_clock += 1;
+    if (self.fetch_clock % 2 == 0) return; // fetch takes 2 t-cycles per iteration
 
-    // fetch takes 2 t-cycles per iteration
-    if (self.fetch_clock % 2 == 0) return;
+    // NOTE: switching to object fetch does NOT clear the pixels from the
+    //  background fifo, it only resets the fetch state to GetTile
+    self.fetch_mode = mode: switch (self.fetch_mode) {
+        .object => {
+            var next_mode: FetchMode = .object;
+            self.fetch_state = st: switch (self.fetch_state) {
+                .GetTile => {
+                    self.fetch_ob_tile = self.oam_current_object; // dummy data for now
+                    break :st .GetDataL;
+                },
+                .GetDataL => {
+                    self.fetch_ob_data[0] = 0xFF; // dummy data for now
+                    break :st .GetDataH;
+                },
+                .GetDataH => {
+                    self.fetch_ob_data[1] = 0xFF; // dummy data for now
+                    continue :st .Push; // immediately attempt to push
+                },
+                .Push => {
+                    // wait if not enough space
+                    if (self.fetch_ob_fifo.len > 8) break :st .Push;
 
-    self.fetch_state = st: switch (self.fetch_state) {
-        .GetTile => {
-            const offset = self.tilemap_offset();
-            self.fetch_bg_tile = self.RAM[offset];
-            break :st .GetDataL;
+                    // TODO: x-flip, y-flip, only pushing number of pixels visible
+                    const pixels = interleave_u8(self.fetch_ob_data[0], self.fetch_ob_data[1]);
+                    self.fetch_ob_fifo.push_row(pixels);
+
+                    next_mode = .background;
+                    break :st .GetTile;
+                },
+            };
+            break :mode next_mode;
         },
-        .GetDataL => {
-            const offset = self.tile_offset();
-            self.fetch_bg_data[0] = self.RAM[offset];
-            break :st .GetDataH;
-        },
-        .GetDataH => {
-            const offset = self.tile_offset();
-            self.fetch_bg_data[1] = self.RAM[offset + 1];
-            continue :st .Push; // immediately attempt to push
-        },
-        .Push => {
-            // wait if not enough space
-            if (self.fetch_bg_fifo.len > 8) break :st .Push;
+        .background => {
+            if (self.fetch_check_object_drawable()) continue :mode .object;
 
-            const pixels = interleave_u8(self.fetch_bg_data[0], self.fetch_bg_data[1]);
-            self.fetch_bg_fifo.push_row(pixels);
-            self.fetch_shifted_tiles += 1;
+            self.fetch_state = st: switch (self.fetch_state) {
+                .GetTile => {
+                    const offset = self.tilemap_offset();
+                    self.fetch_bg_tile = self.RAM[offset];
+                    break :st .GetDataL;
+                },
+                .GetDataL => {
+                    const offset = self.tile_offset();
+                    self.fetch_bg_data[0] = self.RAM[offset];
+                    break :st .GetDataH;
+                },
+                .GetDataH => {
+                    const offset = self.tile_offset();
+                    self.fetch_bg_data[1] = self.RAM[offset + 1];
+                    continue :st .Push; // immediately attempt to push
+                },
+                .Push => {
+                    // wait if not enough space
+                    if (self.fetch_bg_fifo.len > 8) break :st .Push;
 
-            break :st .GetTile;
+                    const pixels = interleave_u8(self.fetch_bg_data[0], self.fetch_bg_data[1]);
+                    self.fetch_bg_fifo.push_row(pixels);
+                    self.fetch_bg_shifted_tiles += 1;
+
+                    break :st .GetTile;
+                },
+            };
+            break :mode .background;
         },
     };
 }
 
+// TODO: precalc this and cache needed LX during transition to pixel transfer
+// TODO: check if this actually can be cached (i.e. whether you can trust the
+//  result won't change mid-scanline), also whether there's any point to with
+//  respect to how the actually selected object is decided during GetTile
+// TODO: sort object buffer by x-coordinate at start of pixel transfer, making
+//  sure to preserve the OAM order in the case of matching x-coordinates, and
+//  maintain an index that skips expired objects
+/// checks for drawable objects at the current x-coordinate if the object buffer
+/// and returns whether any were found, and updates
+fn fetch_check_object_drawable(self: *PPU) bool {
+    if (!self.LCDC.OEnable or self.fetch_ob_fifo.len > 8) return false;
+
+    for (self.oam_data[0..self.oam_count]) |d| {
+        const ob = &self.OAM[d];
+        if (ob.X <= self.LX + 8 and ob.X > self.LX) {
+            self.oam_current_object = d;
+            return true;
+        }
+    }
+    return false;
+}
+
 // FIXME: maybe batch the following into this function too? they seem to always
 //  be reset alongside the bg fifo, but unsure if object fifo will change things
-//  self.fetch_shifted_tiles = 0;
+//  self.fetch_bg_shifted_tiles = 0;
 //  self.fetch_shifter_x = 0;
 //  self.fetch_state = .GetTile;
 fn fetch_bg_reset(self: *PPU, mode: BFifoMode) void {
@@ -421,8 +495,8 @@ inline fn tilemap_offset(self: *PPU) u16 {
     const index = @as(u16, self.tilemap_y()) / 8 * 32;
 
     const offset, const map2 = switch (self.fetch_bg_fifo_mode) {
-        .background => .{ (self.R[R_SCX] / 8 + self.fetch_shifted_tiles) % 32, self.LCDC.BTileMap },
-        .window => .{ self.fetch_shifted_tiles % 32, self.LCDC.WTileMap },
+        .background => .{ (self.R[R_SCX] / 8 + self.fetch_bg_shifted_tiles) % 32, self.LCDC.BTileMap },
+        .window => .{ self.fetch_bg_shifted_tiles % 32, self.LCDC.WTileMap },
     };
 
     return 0x1800 + 0x400 * @as(u16, map2) + index + offset;
