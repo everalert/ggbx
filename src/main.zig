@@ -178,6 +178,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     if (app.debug_print) {
         std.log.debug("debug_print", .{});
         std.debug.print("  oam_data  {any}\n", .{app.rd.gb_video.ppu.fetch_ob_oam_data});
+        std.debug.print("  oam_used  {any}\n", .{app.rd.gb_video.ppu.fetch_ob_oam_data_used});
         for (0..20) |i| {
             std.debug.print("  [{d:0>2}] {f}", .{ i, app.rd.gb_video.ppu.OAM[i] });
             std.debug.print("    [{d:0>2}] {f}", .{ i + 20, app.rd.gb_video.ppu.OAM[i + 20] });

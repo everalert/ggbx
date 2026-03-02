@@ -24,6 +24,9 @@ STAT: FlagSTAT,
 Enabled: bool,
 
 LX: u8,
+BGP: u8,
+OBP: [2]u8,
+
 hclock: u16, // scanline t-cycles, aka 'dots'
 mode: Mode,
 int_stat: bool,
@@ -35,9 +38,11 @@ fetch_ob_fifo: PixelFifo, // object/sprite
 fetch_ob_tile: u8,
 fetch_ob_data: [2]u8,
 fetch_ob_oam_data: [10]u8, // indices into OAM ([]Object)
-fetch_ob_oam_count: u8,
+fetch_ob_oam_data_used: [10]bool,
+fetch_ob_oam_data_count: u8,
 fetch_ob_oam_search_index: u8,
-fetch_ob_oam_current_object: u8,
+fetch_ob_oam_current: *Object,
+fetch_ob_oam_current_discard: u3,
 fetch_bg_fifo: PixelFifo, // background
 fetch_bg_fifo_mode: BFifoMode,
 fetch_bg_tile: u8,
@@ -48,16 +53,16 @@ fetch_discard: u8,
 frame_window_y: u8,
 frame_window_y_seen: bool,
 
-pub const R_LCDC = 0;
-pub const R_STAT = 1;
+//pub const R_LCDC = 0;
+//pub const R_STAT = 1;
 pub const R_SCY = 2;
 pub const R_SCX = 3;
 pub const R_LY = 4;
 pub const R_LYC = 5;
-pub const R_DMA = 6;
-pub const R_BGP = 7;
-pub const R_OBP0 = 8;
-pub const R_OBP1 = 9;
+//pub const R_DMA = 6;
+//pub const R_BGP = 7;
+//pub const R_OBP0 = 8;
+//pub const R_OBP1 = 9;
 pub const R_WY = 10;
 pub const R_WX = 11;
 
@@ -82,16 +87,19 @@ const PixelFifo = struct {
     }
 
     pub fn pop_one(self: *PixelFifo) u2 {
-        assert(self.len > 8);
+        //assert(self.len > 8);
+        assert(self.len > 0);
         defer self.head +%= 1;
         defer self.len -= 1;
         return self.pixels[self.head];
     }
 
-    pub fn push_row(self: *PixelFifo, pixels: u16) void {
+    pub fn push_row(self: *PixelFifo, pixels: u16, discard: u3) void {
         assert(self.len <= 8);
-        defer self.len += 8;
-        inline for (0..8) |i| {
+        defer self.len += @as(u8, 8) - discard;
+
+        for (0..8) |i| {
+            if (i < discard) continue;
             const pi: u4 = @truncate(i + self.head + self.len);
             self.pixels[pi] = @truncate(pixels >> @as(u4, @truncate((7 - i) * 2)));
         }
@@ -194,6 +202,8 @@ pub fn init(vtbl: *const VTable) PPU {
         .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
         .LX = 0,
+        .BGP = 0,
+        .OBP = .{ 0, 0 },
         .hclock = 0,
         .mode = .OAMSearch,
         .int_stat = false,
@@ -211,9 +221,11 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_ob_tile = 0,
         .fetch_ob_data = .{ 0, 0 },
         .fetch_ob_oam_data = std.mem.zeroes([10]u8),
-        .fetch_ob_oam_count = 0,
+        .fetch_ob_oam_data_used = std.mem.zeroes([10]bool),
+        .fetch_ob_oam_data_count = 0,
         .fetch_ob_oam_search_index = 0,
-        .fetch_ob_oam_current_object = 0,
+        .fetch_ob_oam_current = undefined,
+        .fetch_ob_oam_current_discard = 0,
         .frame_window_y = 0,
         .frame_window_y_seen = false,
     };
@@ -257,13 +269,12 @@ pub fn tick(self: *PPU) void {
             if (self.hclock % 2 == 0) break :st .OAMSearch; // one check every 2 t-cycles
             defer self.fetch_ob_oam_search_index += 1;
             const obj = &self.OAM[self.fetch_ob_oam_search_index];
-            if (self.fetch_ob_oam_count < 10 and
-                obj.X > 0 and
-                self.R[R_LY] + 16 >= obj.Y and
-                self.R[R_LY] + 16 < obj.Y + @as(u8, 8) * (@as(u8, self.LCDC.OSize) << 1))
+            const y1 = self.R[R_LY] + 16;
+            if (self.fetch_ob_oam_data_count < 10 and obj.X > 0 and
+                y1 >= obj.Y and y1 < obj.Y + (@as(u8, 8) << self.LCDC.OSize))
             {
-                defer self.fetch_ob_oam_count += 1;
-                self.fetch_ob_oam_data[self.fetch_ob_oam_count] = self.fetch_ob_oam_search_index;
+                defer self.fetch_ob_oam_data_count += 1;
+                self.fetch_ob_oam_data[self.fetch_ob_oam_data_count] = self.fetch_ob_oam_search_index;
             }
 
             break :st .OAMSearch;
@@ -281,9 +292,11 @@ fn line_transition_oam_search(self: *PPU) Mode {
     // WY=LY condition only checked each line at start of OAM search
     self.frame_window_y_seen |= self.R[R_LY] == self.R[R_WY];
 
-    self.fetch_ob_oam_count = 0;
+    self.fetch_ob_oam_data_used = std.mem.zeroes([10]bool);
+    self.fetch_ob_oam_data_count = 0;
     self.fetch_ob_oam_search_index = 0;
-    self.fetch_ob_oam_current_object = 0;
+    //self.fetch_ob_oam_current = undefined;
+    //self.fetch_ob_oam_current_discard = 0;
 
     self.vtbl.cb_oam_search(self);
     return .OAMSearch;
@@ -302,6 +315,7 @@ fn line_transition_hblank(self: *PPU) Mode {
     self.fetch_bg_reset(.background);
     self.fetch_bg_shifted_tiles = 0;
     self.fetch_ob_fifo.reset();
+    //self.fetch_ob_fifo.push_row(0, 0);
     self.fetch_shifter_x = 0;
     self.fetch_state = .GetTile;
     self.fetch_mode = .background;
@@ -321,28 +335,28 @@ fn line_transition_vblank(self: *PPU) Mode {
 //------------------------------------------------------------------------------
 // PIXEL FIFO
 
-// FIXME: actually process pixels properly instead of hardcoding background tile usage
-
 fn fifo_push(self: *PPU) void {
     if (self.fetch_bg_fifo.len <= 8) return;
     if (self.fetch_mode == .object) return;
 
-    const px_bg: u3 = self.fetch_bg_fifo.pop_one();
-
     if (self.fetch_discard > 0) {
         self.fetch_discard -= 1;
+        _ = self.fetch_bg_fifo.pop_one();
         return;
     }
-    const px_ob: u3 = if (self.fetch_ob_fifo.len > 8) self.fetch_ob_fifo.pop_one() else 0;
 
-    // TODO: actually handle object priority like, at all
-    // TODO: actually handle object palette like, at all
-    const ci = if (px_ob > 0) blk: {
-        break :blk (self.R[R_BGP] >> (px_ob * 2)) & 0b11;
-    } else blk: {
-        break :blk if (self.LCDC.BWEnable) (self.R[R_BGP] >> (px_bg * 2)) & 0b11 else 0;
-    };
-    self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
+    const px_bg: u3 = self.fetch_bg_fifo.pop_one();
+    const px_ob: u3 = if (self.fetch_ob_fifo.len > 0) self.fetch_ob_fifo.pop_one() else 0;
+    const use_bg = (px_ob == 0) or (self.fetch_ob_oam_current.Attr.BWPriority and self.LCDC.BWEnable);
+
+    if (use_bg) {
+        const ci = if (self.LCDC.BWEnable) (self.BGP >> (px_bg * 2)) & 0b11 else 0;
+        self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
+    } else {
+        const ci = (self.OBP[self.fetch_ob_oam_current.Attr.DMGPalette] >> (px_ob * 2)) & 0b11;
+        self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
+    }
+
     self.LX += 1;
     self.fetch_shifter_x += 1;
 
@@ -363,22 +377,21 @@ fn fifo_fetch(self: *PPU) void {
     defer self.fetch_clock += 1;
     if (self.fetch_clock % 2 == 0) return; // fetch takes 2 t-cycles per iteration
 
-    // NOTE: switching to object fetch does NOT clear the pixels from the
-    //  background fifo, it only resets the fetch state to GetTile
     self.fetch_mode = mode: switch (self.fetch_mode) {
         .object => {
             self.fetch_state = st: switch (self.fetch_state) {
                 .GetTile => {
-                    if (!self.fetch_check_object_drawable()) continue :mode .background;
-                    self.fetch_ob_tile = self.fetch_ob_oam_current_object; // dummy data for now
+                    self.fetch_ob_tile = self.fetch_ob_oam_current.Tile;
                     break :st .GetDataL;
                 },
                 .GetDataL => {
-                    self.fetch_ob_data[0] = 0xFF; // dummy data for now
+                    const offset = self.tile_offset_ob();
+                    self.fetch_ob_data[0] = self.RAM[offset];
                     break :st .GetDataH;
                 },
                 .GetDataH => {
-                    self.fetch_ob_data[1] = 0xFF; // dummy data for now
+                    const offset = self.tile_offset_ob();
+                    self.fetch_ob_data[1] = self.RAM[offset + 1];
                     continue :st .Push; // immediately attempt to push
                 },
                 .Push => {
@@ -386,8 +399,11 @@ fn fifo_fetch(self: *PPU) void {
                     if (self.fetch_ob_fifo.len > 8) break :st .Push;
 
                     // TODO: x-flip, y-flip, only pushing number of pixels visible
-                    const pixels = interleave_u8(self.fetch_ob_data[0], self.fetch_ob_data[1]);
-                    self.fetch_ob_fifo.push_row(pixels);
+                    const flip_x = self.fetch_ob_oam_current.Attr.FlipX;
+                    const a = if (flip_x) @bitReverse(self.fetch_ob_data[0]) else self.fetch_ob_data[0];
+                    const b = if (flip_x) @bitReverse(self.fetch_ob_data[1]) else self.fetch_ob_data[1];
+                    const pixels = interleave_u8(a, b);
+                    self.fetch_ob_fifo.push_row(pixels, self.fetch_ob_oam_current_discard);
 
                     self.fetch_state = .GetTile;
                     break :mode .background;
@@ -396,21 +412,24 @@ fn fifo_fetch(self: *PPU) void {
             break :mode .object;
         },
         .background => {
-            //if (self.fetch_check_object_drawable()) continue :mode .object;
+            if (self.fetch_check_object_drawable()) {
+                self.fetch_state = .GetTile;
+                continue :mode .object;
+            }
 
             self.fetch_state = st: switch (self.fetch_state) {
                 .GetTile => {
-                    const offset = self.tilemap_offset();
+                    const offset = self.tilemap_offset_bg();
                     self.fetch_bg_tile = self.RAM[offset];
                     break :st .GetDataL;
                 },
                 .GetDataL => {
-                    const offset = self.tile_offset();
+                    const offset = self.tile_offset_bg();
                     self.fetch_bg_data[0] = self.RAM[offset];
                     break :st .GetDataH;
                 },
                 .GetDataH => {
-                    const offset = self.tile_offset();
+                    const offset = self.tile_offset_bg();
                     self.fetch_bg_data[1] = self.RAM[offset + 1];
                     continue :st .Push; // immediately attempt to push
                 },
@@ -419,11 +438,10 @@ fn fifo_fetch(self: *PPU) void {
                     if (self.fetch_bg_fifo.len > 8) break :st .Push;
 
                     const pixels = interleave_u8(self.fetch_bg_data[0], self.fetch_bg_data[1]);
-                    self.fetch_bg_fifo.push_row(pixels);
+                    self.fetch_bg_fifo.push_row(pixels, 0);
                     self.fetch_bg_shifted_tiles += 1;
 
-                    self.fetch_state = .GetTile;
-                    break :mode .object;
+                    break :st .GetTile;
                 },
             };
             break :mode .background;
@@ -441,16 +459,37 @@ fn fifo_fetch(self: *PPU) void {
 /// checks for drawable objects at the current x-coordinate if the object buffer
 /// and returns whether any were found, and updates
 fn fetch_check_object_drawable(self: *PPU) bool {
-    if (!self.LCDC.OEnable or self.fetch_ob_fifo.len > 8) return false;
+    if (!self.LCDC.OEnable) return false;
 
-    for (self.fetch_ob_oam_data[0..self.fetch_ob_oam_count]) |d| {
-        const ob = &self.OAM[d];
-        if (ob.X <= self.LX + 8 and ob.X > self.LX) {
-            self.fetch_ob_oam_current_object = d;
-            return true;
+    var lowest_x: u8 = 0xFF;
+    var lowest_i: usize = self.fetch_ob_oam_data_count;
+    var lowest_ob: *Object = undefined;
+    const x1 = self.LX + 8;
+    for (0..self.fetch_ob_oam_data_count) |i| {
+        if (self.fetch_ob_oam_data_used[i]) continue;
+        const ob = &self.OAM[self.fetch_ob_oam_data[i]];
+        if (ob.X < lowest_x and x1 >= ob.X) {
+            lowest_x = ob.X;
+            lowest_i = i;
+            lowest_ob = ob;
         }
     }
+    if (lowest_i != self.fetch_ob_oam_data_count) {
+        self.fetch_ob_oam_data_used[lowest_i] = true;
+        self.fetch_ob_oam_current = lowest_ob;
+        self.fetch_ob_oam_current_discard = @truncate(8 - (x1 - lowest_ob.X));
+        return true;
+    }
     return false;
+}
+
+fn tile_offset_ob(self: *PPU) u16 {
+    const flip_y = self.fetch_ob_oam_current.Attr.FlipY;
+    const h = @as(u16, 8) << self.LCDC.OSize;
+    const ob_y1: u16 = (self.R[R_LY] + 16 - self.fetch_ob_oam_current.Y) % h;
+    const ob_y = if (flip_y) h - ob_y1 - 1 else ob_y1;
+    const tile: u16 = if (h == 8) self.fetch_ob_tile else self.fetch_ob_tile & 0xFE;
+    return tile * 16 + ob_y * 2;
 }
 
 // FIXME: maybe batch the following into this function too? they seem to always
@@ -477,28 +516,28 @@ pub fn interleave_u8(v1: u8, v2: u8) u16 {
     return @truncate(x | (y << 1));
 }
 
-inline fn tile_y(self: *PPU) u16 {
-    return self.tilemap_y() % 8; // 8 scanlines (rows) per tile
+fn tile_y_bg(self: *PPU) u16 {
+    return self.tilemap_y_bg() % 8; // 8 scanlines (rows) per tile
 }
 
-inline fn tile_offset(self: *PPU) u16 {
+fn tile_offset_bg(self: *PPU) u16 {
     const index: u16 = switch (self.LCDC.BWAddressingMode) { // LCDC.4
         0 => @bitCast(@as(i16, 0x100) + @as(i8, @bitCast(self.fetch_bg_tile))),
         1 => self.fetch_bg_tile, // NOTE: OBJ will always use this addressing
     };
 
-    return index * 16 + self.tile_y() * 2;
+    return index * 16 + self.tile_y_bg() * 2;
 }
 
-inline fn tilemap_y(self: *const PPU) u8 {
+fn tilemap_y_bg(self: *const PPU) u8 {
     return switch (self.fetch_bg_fifo_mode) {
         .background => self.R[R_SCY] +% self.R[R_LY],
         .window => self.frame_window_y,
     };
 }
 
-inline fn tilemap_offset(self: *PPU) u16 {
-    const index = @as(u16, self.tilemap_y()) / 8 * 32;
+fn tilemap_offset_bg(self: *PPU) u16 {
+    const index = @as(u16, self.tilemap_y_bg()) / 8 * 32;
 
     const offset, const map2 = switch (self.fetch_bg_fifo_mode) {
         .background => .{ (self.R[R_SCX] / 8 + self.fetch_bg_shifted_tiles) % 32, self.LCDC.BTileMap },
@@ -531,9 +570,8 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
         0xFF44 => self.R[R_LY],
         0xFF45 => self.R[R_LYC],
         0xFF46 => unreachable, // manage DMA directly on the memory bus
-        0xFF47 => self.R[R_BGP],
-        0xFF48 => self.R[R_OBP0],
-        0xFF49 => self.R[R_OBP1],
+        0xFF47 => self.BGP,
+        0xFF48, 0xFF49 => self.OBP[addr % 2],
         0xFF4A => self.R[R_WY],
         0xFF4B => self.R[R_WX],
         else => unreachable,
@@ -559,9 +597,8 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
         0xFF44 => {}, // LY is read-only
         0xFF45 => self.R[R_LYC] = value,
         0xFF46 => unreachable, // manage DMA directly on the memory bus
-        0xFF47 => self.R[R_BGP] = value,
-        0xFF48 => self.R[R_OBP0] = value,
-        0xFF49 => self.R[R_OBP1] = value,
+        0xFF47 => self.BGP = value,
+        0xFF48, 0xFF49 => self.OBP[addr % 2] = value,
         0xFF4A => self.R[R_WY] = value,
         0xFF4B => self.R[R_WX] = value,
         else => unreachable,
