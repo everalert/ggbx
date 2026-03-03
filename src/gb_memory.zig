@@ -89,6 +89,7 @@ pub const BusIO = struct {
 pub const StandardMemory = struct {
     memory: Memory,
     bus: BusIO,
+    timer: usize,
 
     CPU: *Processor,
     PPU: *PPU,
@@ -96,7 +97,12 @@ pub const StandardMemory = struct {
     Cart: *Cart,
     WRAM: []u8,
     BOOT: []const u8,
+
+    OAM: [0xA0]u8,
     IOREG: [0x100]u8, // IO, HRAM, IER
+    DMA: u8,
+    DMA_timer: u16,
+    DMA_queued: bool,
 
     pub fn init(cpu: *Processor, ppu: *PPU, timer: *Timer, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
         assert(wram.len == 0x2000);
@@ -104,6 +110,7 @@ pub const StandardMemory = struct {
         return StandardMemory{
             .memory = .{ .vtbl = &MemoryVtbl },
             .bus = .{ .vtbl = &FallbackBusIOVtbl },
+            .timer = 0,
             .CPU = cpu,
             .PPU = ppu,
             .Timer = timer,
@@ -111,6 +118,10 @@ pub const StandardMemory = struct {
             .WRAM = wram,
             .BOOT = boot,
             .IOREG = std.mem.zeroes([0x100]u8),
+            .OAM = std.mem.zeroes([0xA0]u8),
+            .DMA = 0,
+            .DMA_timer = 0,
+            .DMA_queued = false,
         };
     }
 
@@ -122,6 +133,17 @@ pub const StandardMemory = struct {
 
     fn tick(m: *Memory) void {
         const self: *StandardMemory = @alignCast(@fieldParentPtr("memory", m));
+
+        self.timer += 1;
+
+        self.DMA_timer -|= 1;
+        if (self.timer % 4 == 0 and self.DMA_queued) { // DMA is delayed by 1 m-cycle
+            self.DMA_queued = false;
+            self.DMA_timer = 160 * 4; // t-cycles remaining where DMA blocks normal memory access
+            const source = @as(u16, self.DMA) << 8;
+            for (0..160) |i| self.OAM[i] = self.memory.read(source + @as(u16, @truncate(i)));
+        }
+
         self.PPU.tick();
         self.Timer.tick();
     }
@@ -146,9 +168,11 @@ pub const StandardMemory = struct {
             0x0100...0x7FFF => &self.Cart.bus, // ROM
             0xA000...0xBFFF => &self.Cart.bus, // SRAM
             0x8000...0x9FFF => &self.PPU.bus, // VRAM
-            0xFE00...0xFE9F => &self.PPU.bus, // OAM
+            0xFE00...0xFE9F => &self.bus, // OAM
             0xFF04...0xFF07 => &self.Timer.bus, // DIV/Timer
-            0xFF40...0xFF4B => &self.PPU.bus, // PPU/LCD Registers
+            0xFF40...0xFF45 => &self.PPU.bus, // PPU/LCD Registers
+            0xFF46 => &self.bus, // OAM DMA managed directly on memory bus
+            0xFF47...0xFF4B => &self.PPU.bus, // PPU/LCD Registers
             else => &self.bus,
         };
     }
@@ -167,6 +191,7 @@ pub const StandardMemory = struct {
 
         return switch (addr) {
             0x0000...0x00FF => self.BOOT[addr],
+            0xFF46 => self.DMA,
             else => if (self.internal_map(addr)) |p| p.* else 0xFF,
         };
     }
@@ -176,6 +201,11 @@ pub const StandardMemory = struct {
 
         switch (addr) {
             0x0000...0x00FF => return,
+            // FIXME: control memory access during DMA activity
+            0xFF46 => if (self.DMA_timer == 0) {
+                self.DMA = value;
+                self.DMA_queued = true;
+            },
             else => {
                 if (self.internal_map(addr)) |p| p.* = value;
             },
@@ -191,7 +221,9 @@ pub const StandardMemory = struct {
             // Work RAM
             0xC000...0xDFFF => &self.WRAM[addr & 0x1FFF],
             // Echo RAM
-            0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF], // Echo RAM
+            0xE000...0xFDFF => &self.WRAM[addr & 0x1FFF],
+            // OAM
+            0xFE00...0xFE9F => &self.OAM[addr - 0xFE00],
             // "not usable" memory
             0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
@@ -205,9 +237,10 @@ pub const StandardMemory = struct {
             0x0100...0x7FFF, // ROM
             0xA000...0xBFFF, // SRAM
             0x8000...0x9FFF, // VRAM
-            0xFE00...0xFE9F, // OAM
             0xFF04...0xFF07, // Timer
-            0xFF40...0xFF4B, // PPU/LCD Registers
+            0xFF40...0xFF45, // PPU/LCD Registers
+            0xFF46, // OAM DMA
+            0xFF47...0xFF4B, // PPU/LCD Registers
             => panic("memory region fallback mapping illegal ({X:0>4})", .{addr}),
         };
     }

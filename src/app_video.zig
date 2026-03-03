@@ -51,7 +51,7 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
     SDLEP(c.SDL_SetTextureScaleMode(maps, c.SDL_SCALEMODE_PIXELART));
 
     return Video{
-        .ppu = .init(&PPUVTable),
+        .ppu = .init(&PPUVTable, memory),
         .memory = memory,
         .texture_screen = screen,
         .texture_vram_tiles = tiles,
@@ -150,8 +150,6 @@ inline fn framebuffer_to_texture(fb: []u8, t: *c.SDL_Texture) void {
 
 const PPUVTable = PPU.VTable{
     .put_pixel = ppu_put_pixel,
-    .send_irq_vblank = ppu_send_irq_vblank,
-    .send_irq_stat = ppu_send_irq_stat,
     .cb_vblank = ppu_cb_vblank,
     .cb_hblank = PPU.VTable.null_cb,
     .cb_oam_search = PPU.VTable.null_cb,
@@ -167,18 +165,4 @@ fn ppu_put_pixel(ppu: *PPU, x: u8, y: u8, rgb: u24) void {
 fn ppu_cb_vblank(ppu: *PPU) void {
     const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
     framebuffer_to_texture(self.framebuffer_screen, self.texture_screen);
-}
-
-// FIXME: we shouldn't have to "glue" IRQs here; it would just be copypasted to
-//  all implementations and could be easy to forget. this is only here because
-//  of temp arch difficulties
-
-fn ppu_send_irq_vblank(ppu: *PPU) void {
-    const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
-    self.memory.send_irq_vblank();
-}
-
-fn ppu_send_irq_stat(ppu: *PPU) void {
-    const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
-    self.memory.send_irq_stat();
 }

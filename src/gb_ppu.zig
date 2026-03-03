@@ -15,14 +15,15 @@ const BusIOVTable = Memory.BusIO.BusIOVTable;
 
 vtbl: *const VTable,
 bus: BusIO,
+mem: *Memory,
 
 RAM: [0x2000]u8,
-OAM: [40]Object,
 R: [0x0C]u8,
 LCDC: FlagLCDC,
 STAT: FlagSTAT,
 Enabled: bool,
 
+// TODO: migrate registers to labels, maybe prefix them to keep them grouped in lsp
 LX: u8,
 BGP: u8,
 OBP: [2]u8,
@@ -37,7 +38,7 @@ fetch_clock: u16,
 fetch_ob_fifo: PixelFifo, // object/sprite
 fetch_ob_tile: u8,
 fetch_ob_data: [2]u8,
-fetch_ob_oam_data: [10]u8, // indices into OAM ([]Object)
+fetch_ob_oam_data: [10]Object, // indices into OAM ([]Object)
 fetch_ob_oam_data_used: [10]bool,
 fetch_ob_oam_data_count: u8,
 fetch_ob_oam_search_index: u8,
@@ -87,7 +88,6 @@ const PixelFifo = struct {
     }
 
     pub fn pop_one(self: *PixelFifo) u2 {
-        //assert(self.len > 8);
         assert(self.len > 0);
         defer self.head +%= 1;
         defer self.len -= 1;
@@ -106,13 +106,13 @@ const PixelFifo = struct {
     }
 };
 
-const Object = packed struct(u32) {
+pub const Object = packed struct(u32) {
     Y: u8,
     X: u8,
     Tile: u8,
     Attr: ObjectAttributes,
 
-    const ObjectAttributes = packed struct(u8) {
+    pub const ObjectAttributes = packed struct(u8) {
         CGBPalette: u3,
         CGBBank: u1,
         DMGPalette: u1,
@@ -168,8 +168,6 @@ fn stat_write(self: *PPU, value: u8) void {
 
 pub const VTable = struct {
     put_pixel: *const fn (ppu: *PPU, x: u8, y: u8, rgb: u24) void,
-    send_irq_vblank: *const fn (ppu: *PPU) void,
-    send_irq_stat: *const fn (ppu: *PPU) void,
     cb_hblank: *const fn (ppu: *PPU) void,
     cb_vblank: *const fn (ppu: *PPU) void,
     cb_pixel_transfer: *const fn (ppu: *PPU) void,
@@ -177,8 +175,6 @@ pub const VTable = struct {
 
     pub const NullVtbl: VTable = .{
         .put_pixel = null_put_pixel,
-        .send_irq_vblank = null_cb,
-        .send_irq_stat = null_cb,
         .cb_hblank = null_cb,
         .cb_vblank = null_cb,
         .cb_pixel_transfer = null_cb,
@@ -191,16 +187,17 @@ pub const VTable = struct {
 
 //------------------------------------------------------------------------------
 
-pub fn init(vtbl: *const VTable) PPU {
+pub fn init(vtbl: *const VTable, mem: *Memory) PPU {
     return PPU{
+        .vtbl = vtbl,
+        .bus = .{ .vtbl = &BusVtbl },
+        .mem = mem,
         .R = std.mem.zeroes([0xC]u8),
         .RAM = std.mem.zeroes([0x2000]u8),
-        .OAM = std.mem.zeroes([40]Object),
+        //.OAM = std.mem.zeroes([40]Object),
         .LCDC = .init,
         .STAT = .init,
         .Enabled = true,
-        .vtbl = vtbl,
-        .bus = .{ .vtbl = &BusVtbl },
         .LX = 0,
         .BGP = 0,
         .OBP = .{ 0, 0 },
@@ -220,7 +217,7 @@ pub fn init(vtbl: *const VTable) PPU {
         .fetch_ob_fifo = std.mem.zeroInit(PixelFifo, .{}),
         .fetch_ob_tile = 0,
         .fetch_ob_data = .{ 0, 0 },
-        .fetch_ob_oam_data = std.mem.zeroes([10]u8),
+        .fetch_ob_oam_data = std.mem.zeroes([10]Object),
         .fetch_ob_oam_data_used = std.mem.zeroes([10]bool),
         .fetch_ob_oam_data_count = 0,
         .fetch_ob_oam_search_index = 0,
@@ -245,7 +242,7 @@ pub fn tick(self: *PPU) void {
         (stat.SelectMode1 and stat.Mode == 1) or
         (stat.SelectMode2 and stat.Mode == 2);
     if (self.int_stat != new_int_stat and new_int_stat)
-        self.vtbl.send_irq_stat(self);
+        self.mem.send_irq_stat();
     self.int_stat = new_int_stat;
 
     self.mode = st: switch (self.mode) {
@@ -268,13 +265,16 @@ pub fn tick(self: *PPU) void {
             if (self.fetch_ob_oam_search_index == 40) continue :st self.line_transition_pixel_transfer();
             if (self.hclock % 2 == 0) break :st .OAMSearch; // one check every 2 t-cycles
             defer self.fetch_ob_oam_search_index += 1;
-            const obj = &self.OAM[self.fetch_ob_oam_search_index];
+            var obj: Object = undefined;
+            for (0..4) |i| std.mem.asBytes(&obj)[i] =
+                self.mem.read(@as(u16, 0xFE00) + self.fetch_ob_oam_search_index * 4 + @as(u16, @truncate(i)));
+
             const y1 = self.R[R_LY] + 16;
             if (self.fetch_ob_oam_data_count < 10 and obj.X > 0 and
                 y1 >= obj.Y and y1 < obj.Y + (@as(u8, 8) << self.LCDC.OSize))
             {
                 defer self.fetch_ob_oam_data_count += 1;
-                self.fetch_ob_oam_data[self.fetch_ob_oam_data_count] = self.fetch_ob_oam_search_index;
+                self.fetch_ob_oam_data[self.fetch_ob_oam_data_count] = obj;
             }
 
             break :st .OAMSearch;
@@ -304,6 +304,15 @@ fn line_transition_oam_search(self: *PPU) Mode {
 
 fn line_transition_pixel_transfer(self: *PPU) Mode {
     assert(self.hclock == 80);
+    self.fetch_bg_reset(.background);
+    self.fetch_bg_shifted_tiles = 0;
+    self.fetch_ob_fifo.reset();
+    self.fetch_shifter_x = 0;
+    self.fetch_state = .GetTile;
+    self.fetch_mode = .background;
+    self.fetch_clock = 0;
+    self.fetch_discard = self.R[R_SCX] % 8;
+    self.LX = 0;
     self.vtbl.cb_pixel_transfer(self);
     return .PixelTransfer;
 }
@@ -312,22 +321,12 @@ fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
     if (self.fetch_bg_fifo_mode == .window) self.frame_window_y += 1;
-    self.fetch_bg_reset(.background);
-    self.fetch_bg_shifted_tiles = 0;
-    self.fetch_ob_fifo.reset();
-    //self.fetch_ob_fifo.push_row(0, 0);
-    self.fetch_shifter_x = 0;
-    self.fetch_state = .GetTile;
-    self.fetch_mode = .background;
-    self.fetch_clock = 0;
-    self.fetch_discard = self.R[R_SCX] % 8;
-    self.LX = 0;
     self.vtbl.cb_hblank(self);
     return .HBlank;
 }
 
 fn line_transition_vblank(self: *PPU) Mode {
-    self.vtbl.send_irq_vblank(self);
+    self.mem.send_irq_vblank();
     self.vtbl.cb_vblank(self);
     return .VBlank;
 }
@@ -335,6 +334,7 @@ fn line_transition_vblank(self: *PPU) Mode {
 //------------------------------------------------------------------------------
 // PIXEL FIFO
 
+// TODO: debug option to only show objects or background
 fn fifo_push(self: *PPU) void {
     if (self.fetch_bg_fifo.len <= 8) return;
     if (self.fetch_mode == .object) return;
@@ -381,6 +381,8 @@ fn fifo_fetch(self: *PPU) void {
         .object => {
             self.fetch_state = st: switch (self.fetch_state) {
                 .GetTile => {
+                    if (self.fetch_ob_fifo.len > 0) panic("cannot fetch object pixels if fifo not empty", .{});
+
                     self.fetch_ob_tile = self.fetch_ob_oam_current.Tile;
                     break :st .GetDataL;
                 },
@@ -395,10 +397,6 @@ fn fifo_fetch(self: *PPU) void {
                     continue :st .Push; // immediately attempt to push
                 },
                 .Push => {
-                    // wait if not enough space
-                    if (self.fetch_ob_fifo.len > 8) break :st .Push;
-
-                    // TODO: x-flip, y-flip, only pushing number of pixels visible
                     const flip_x = self.fetch_ob_oam_current.Attr.FlipX;
                     const a = if (flip_x) @bitReverse(self.fetch_ob_data[0]) else self.fetch_ob_data[0];
                     const b = if (flip_x) @bitReverse(self.fetch_ob_data[1]) else self.fetch_ob_data[1];
@@ -459,7 +457,7 @@ fn fifo_fetch(self: *PPU) void {
 /// checks for drawable objects at the current x-coordinate if the object buffer
 /// and returns whether any were found, and updates
 fn fetch_check_object_drawable(self: *PPU) bool {
-    if (!self.LCDC.OEnable) return false;
+    if (!self.LCDC.OEnable or self.fetch_ob_fifo.len > 0) return false;
 
     var lowest_x: u8 = 0xFF;
     var lowest_i: usize = self.fetch_ob_oam_data_count;
@@ -467,8 +465,8 @@ fn fetch_check_object_drawable(self: *PPU) bool {
     const x1 = self.LX + 8;
     for (0..self.fetch_ob_oam_data_count) |i| {
         if (self.fetch_ob_oam_data_used[i]) continue;
-        const ob = &self.OAM[self.fetch_ob_oam_data[i]];
-        if (ob.X < lowest_x and x1 >= ob.X) {
+        const ob = &self.fetch_ob_oam_data[i];
+        if (ob.X < lowest_x and x1 >= ob.X and x1 < ob.X + 8) {
             lowest_x = ob.X;
             lowest_i = i;
             lowest_ob = ob;
@@ -557,12 +555,11 @@ const BusVtbl: BusIOVTable = .{
 
 fn bus_read(b: *BusIO, addr: u16) u8 {
     assert((addr >= 0x8000 and addr < 0xA000) or
-        (addr >= 0xFE00 and addr < 0xFEA0) or
         (addr >= 0xFF40 and addr < 0xFF4C));
+    assert(addr != 0xFF46);
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     return switch (addr) {
         0x8000...0x9FFF => if (self.ram_accessible()) self.RAM[addr - 0x8000] else 0xFF,
-        0xFE00...0xFE9F => if (self.oam_accessible()) std.mem.sliceAsBytes(&self.OAM)[addr - 0xFE00] else 0xFF,
         0xFF40 => @bitCast(self.LCDC),
         0xFF41 => @bitCast(self.stat_get()),
         0xFF42 => self.R[R_SCY],
@@ -580,15 +577,12 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
 
 fn bus_write(b: *BusIO, addr: u16, value: u8) void {
     assert((addr >= 0x8000 and addr < 0xA000) or
-        (addr >= 0xFE00 and addr < 0xFEA0) or
         (addr >= 0xFF40 and addr < 0xFF4C));
+    assert(addr != 0xFF46);
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     switch (addr) {
         0x8000...0x9FFF => if (self.ram_accessible()) {
             self.RAM[addr - 0x8000] = value;
-        },
-        0xFE00...0xFE9F => if (self.oam_accessible()) {
-            std.mem.sliceAsBytes(&self.OAM)[addr - 0xFE00] = value;
         },
         0xFF40 => self.LCDC = @bitCast(value),
         0xFF41 => self.stat_write(value),
@@ -609,12 +603,6 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
 inline fn ram_accessible(_: *PPU) bool {
     return true;
     //return self.mode != .PixelTransfer;
-}
-
-// FIXME: corrupts video memory, likely timing issue
-inline fn oam_accessible(_: *PPU) bool {
-    return true;
-    //return self.mode != .PixelTransfer and self.mode != .OAMSearch;
 }
 
 //------------------------------------------------------------------------------
