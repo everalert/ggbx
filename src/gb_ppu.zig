@@ -85,6 +85,7 @@ const PixelFifo = struct {
     pub fn reset(self: *PixelFifo) void {
         self.head = 0;
         self.len = 0;
+        self.pixels = std.mem.zeroes([16]u2);
     }
 
     pub fn pop_one(self: *PixelFifo) u2 {
@@ -96,12 +97,24 @@ const PixelFifo = struct {
 
     pub fn push_row(self: *PixelFifo, pixels: u16, discard: u3) void {
         assert(self.len <= 8);
-        defer self.len += @as(u8, 8) - discard;
+        const num = @as(u8, 8) - discard;
+        defer self.len += num;
 
-        for (0..8) |i| {
-            if (i < discard) continue;
+        for (0..num) |i| {
             const pi: u4 = @truncate(i + self.head + self.len);
             self.pixels[pi] = @truncate(pixels >> @as(u4, @truncate((7 - i) * 2)));
+        }
+    }
+
+    pub fn merge_row(self: *PixelFifo, pixels: u16, discard: u3) void {
+        assert(self.len <= 8);
+        const num = @as(u8, 8) - discard;
+        defer self.len = @max(self.len, num);
+
+        for (0..num) |i| {
+            const pi: u4 = @truncate(i + self.head);
+            if (self.pixels[pi] == 0b00)
+                self.pixels[pi] = @truncate(pixels >> @as(u4, @truncate((7 - i) * 2)));
         }
     }
 };
@@ -194,7 +207,6 @@ pub fn init(vtbl: *const VTable, mem: *Memory) PPU {
         .mem = mem,
         .R = std.mem.zeroes([0xC]u8),
         .RAM = std.mem.zeroes([0x2000]u8),
-        //.OAM = std.mem.zeroes([40]Object),
         .LCDC = .init,
         .STAT = .init,
         .Enabled = true,
@@ -381,8 +393,6 @@ fn fifo_fetch(self: *PPU) void {
         .object => {
             self.fetch_state = st: switch (self.fetch_state) {
                 .GetTile => {
-                    if (self.fetch_ob_fifo.len > 0) panic("cannot fetch object pixels if fifo not empty", .{});
-
                     self.fetch_ob_tile = self.fetch_ob_oam_current.Tile;
                     break :st .GetDataL;
                 },
@@ -401,7 +411,7 @@ fn fifo_fetch(self: *PPU) void {
                     const a = if (flip_x) @bitReverse(self.fetch_ob_data[0]) else self.fetch_ob_data[0];
                     const b = if (flip_x) @bitReverse(self.fetch_ob_data[1]) else self.fetch_ob_data[1];
                     const pixels = interleave_u8(a, b);
-                    self.fetch_ob_fifo.push_row(pixels, self.fetch_ob_oam_current_discard);
+                    self.fetch_ob_fifo.merge_row(pixels, self.fetch_ob_oam_current_discard);
 
                     self.fetch_state = .GetTile;
                     break :mode .background;
@@ -457,7 +467,7 @@ fn fifo_fetch(self: *PPU) void {
 /// checks for drawable objects at the current x-coordinate if the object buffer
 /// and returns whether any were found, and updates
 fn fetch_check_object_drawable(self: *PPU) bool {
-    if (!self.LCDC.OEnable or self.fetch_ob_fifo.len > 0) return false;
+    if (!self.LCDC.OEnable) return false; // sprites can be refetched
 
     var lowest_x: u8 = 0xFF;
     var lowest_i: usize = self.fetch_ob_oam_data_count;
@@ -604,12 +614,6 @@ inline fn ram_accessible(_: *PPU) bool {
     return true;
     //return self.mode != .PixelTransfer;
 }
-
-//------------------------------------------------------------------------------
-
-// TODO: remove? not actually ref'd by tests now, because CPU doesn't ref PPU
-// TODO: make it functionally inert, not just a memory filler
-pub var NullPPU: PPU = .init(&VTable.NullVtbl);
 
 //------------------------------------------------------------------------------
 
