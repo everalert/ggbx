@@ -77,6 +77,18 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
     // temporary embedding of test roms so i can make golden files manually
     .{ "game-dmg-acid2", ".testing/suite/dmg-acid2/dmg-acid2.gb" },
     .{ "game-blargg-cpu-instrs", ".testing/suite/blargg/cpu_instrs/cpu_instrs.gb" },
+    .{ "game-blargg-cpu-instrs-01", ".testing/suite/blargg/cpu_instrs/individual/01-special.gb" },
+    .{ "game-blargg-cpu-instrs-02", ".testing/suite/blargg/cpu_instrs/individual/02-interrupts.gb" },
+    .{ "game-blargg-cpu-instrs-03", ".testing/suite/blargg/cpu_instrs/individual/03-op sp,hl.gb" },
+    .{ "game-blargg-cpu-instrs-04", ".testing/suite/blargg/cpu_instrs/individual/04-op r,imm.gb" },
+    .{ "game-blargg-cpu-instrs-05", ".testing/suite/blargg/cpu_instrs/individual/05-op rp.gb" },
+    .{ "game-blargg-cpu-instrs-06", ".testing/suite/blargg/cpu_instrs/individual/06-ld r,r.gb" },
+    .{ "game-blargg-cpu-instrs-07", ".testing/suite/blargg/cpu_instrs/individual/07-jr,jp,call,ret,rst.gb" },
+    .{ "game-blargg-cpu-instrs-08", ".testing/suite/blargg/cpu_instrs/individual/08-misc instrs.gb" },
+    .{ "game-blargg-cpu-instrs-09", ".testing/suite/blargg/cpu_instrs/individual/09-op r,r.gb" },
+    .{ "game-blargg-cpu-instrs-10", ".testing/suite/blargg/cpu_instrs/individual/10-bit ops.gb" },
+    .{ "game-blargg-cpu-instrs-11", ".testing/suite/blargg/cpu_instrs/individual/11-op a,(hl).gb" },
+    .{ "game-blargg-instr-timing", ".testing/suite/blargg/instr_timing/instr_timing.gb" },
     .{ "game-bully", ".testing/suite/bully/bully.gb" },
 };
 

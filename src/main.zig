@@ -19,10 +19,12 @@ const BOOT = @embedFile("boot-dmg");
 // test roms
 //const GAME = @embedFile("game-dmg-acid2");
 //const GAME = @embedFile("game-blargg-cpu-instrs");
+//const GAME = @embedFile("game-blargg-cpu-instrs-01");
 //const GAME = @embedFile("game-bully");
 // games
-//const GAME = @embedFile("game-mario");
-const GAME = @embedFile("game-zelda");
+const GAME = @embedFile("game-mario");
+//const GAME = @embedFile("game-zelda");
+//const GAME = @embedFile("game-pokemon"); // NOTE: MBC for this currently not implemented
 //const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");
 
@@ -101,6 +103,7 @@ const App = struct {
         self.gb_cpu = .init(&self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
 
+        // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
         // skip boot sequence for now
         while (self.gb_cpu.PC != 0x100) try self.gb_cpu.tick();
@@ -177,18 +180,25 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     if (app.debug_print) {
         std.log.debug("debug_print", .{});
-        std.debug.print("  oam_data  {any}\n", .{app.rd.gb_video.ppu.fetch_ob_oam_data});
+        std.debug.print("  cycle {d}\n", .{app.gb_cpu.ClockCycle});
         std.debug.print("  oam_used  {any}\n", .{app.rd.gb_video.ppu.fetch_ob_oam_data_used});
+        std.debug.print("  oam_data\n", .{});
+        for (0..5) |i| {
+            std.debug.print("  [{d:0>2}] {f}", .{ i, &app.rd.gb_video.ppu.fetch_ob_oam_data[i] });
+            std.debug.print("    [{d:0>2}] {f}", .{ i + 5, &app.rd.gb_video.ppu.fetch_ob_oam_data[i + 5] });
+            std.debug.print("\n", .{});
+        }
+        std.debug.print("  OAM\n", .{});
         for (0..20) |i| {
             const j = i * 4;
             const k = (i + 20) * 4;
             std.debug.print(
                 "  [{d:0>2}] {f}",
-                .{ j, @as(*PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[j]))) },
+                .{ i, @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[j]))) },
             );
             std.debug.print(
                 "    [{d:0>2}] {f}",
-                .{ k, @as(*PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[k]))) },
+                .{ i + 20, @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[k]))) },
             );
             std.debug.print("\n", .{});
         }

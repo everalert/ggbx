@@ -201,6 +201,11 @@ pub const StandardMemory = struct {
 
         switch (addr) {
             0x0000...0x00FF => return,
+            0xFF01 => {
+                // print out serial byte writes for blargg roms
+                std.debug.print("{c}", .{value});
+                self.IOREG[0x01] = value;
+            },
             // FIXME: control memory access during DMA activity
             0xFF46 => if (self.DMA_timer == 0) {
                 self.DMA = value;
