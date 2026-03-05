@@ -383,17 +383,16 @@ fn fifo_push(self: *PPU) void {
     }
 
     const ob = &self.fetch_ob_oam_data[self.fetch_ob_fifo_oam_data_map[self.fetch_ob_fifo.head]];
-    const px_bg: u3 = self.fetch_bg_fifo.pop_one();
-    const px_ob: u3 = if (self.fetch_ob_fifo.len > 0) self.fetch_ob_fifo.pop_one() else 0;
-    const use_bg = (px_ob == 0) or !self.LCDC.OEnable or (ob.Attr.BWPriority and self.LCDC.BWEnable);
+    const pi_bg = self.fetch_bg_fifo.pop_one();
+    const pi_ob = if (self.fetch_ob_fifo.len > 0) self.fetch_ob_fifo.pop_one() else 0;
+    const ci_bg = if (self.LCDC.BWEnable) self.BGP.read(pi_bg) else 0;
+    const ci_ob = self.OBP[ob.Attr.DMGPalette].read(pi_ob);
 
-    if (use_bg) {
-        const ci = if (self.LCDC.BWEnable) self.BGP.read(px_bg) else 0;
-        self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
-    } else {
-        const ci = self.OBP[ob.Attr.DMGPalette].read(px_ob);
-        self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
-    }
+    const use_bg = (pi_ob == 0) or !self.LCDC.OEnable or
+        (ob.Attr.BWPriority and self.LCDC.BWEnable and pi_bg > 0);
+
+    const ci = if (use_bg) ci_bg else ci_ob;
+    self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
 
     self.LX += 1;
     self.fetch_shifter_x += 1;
