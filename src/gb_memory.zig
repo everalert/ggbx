@@ -203,11 +203,13 @@ pub const StandardMemory = struct {
             0x0000...0x00FF => return,
             0xFF01 => {
                 // print out serial byte writes for blargg roms
-                std.debug.print("{c}", .{value});
+                //std.debug.print("{c}", .{value});
                 self.IOREG[0x01] = value;
             },
-            // FIXME: control memory access during DMA activity
+            // FIXME: control memory access during DMA activity (writes ignored,
+            // reads come from currently transferring byte)
             0xFF46 => if (self.DMA_timer == 0) {
+                //std.debug.print("DMA SET TO {X:0>2}\n", .{value});
                 self.DMA = value;
                 self.DMA_queued = true;
             },

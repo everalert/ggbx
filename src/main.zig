@@ -23,6 +23,7 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-bully");
 // games
 const GAME = @embedFile("game-mario");
+//const GAME = @embedFile("game-drmario");
 //const GAME = @embedFile("game-zelda");
 //const GAME = @embedFile("game-pokemon"); // NOTE: MBC for this currently not implemented
 //const GAME = @embedFile("game-tetris");
@@ -181,7 +182,7 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     if (app.debug_print) {
         std.log.debug("debug_print", .{});
         std.debug.print("  cycle {d}\n", .{app.gb_cpu.ClockCycle});
-        std.debug.print("  oam_used  {any}\n", .{app.rd.gb_video.ppu.fetch_ob_oam_data_used});
+        std.debug.print("  OBP: {f} {f}\n", .{ app.rd.gb_video.ppu.OBP[0], app.rd.gb_video.ppu.OBP[0] });
         std.debug.print("  oam_data\n", .{});
         for (0..5) |i| {
             std.debug.print("  [{d:0>2}] {f}", .{ i, &app.rd.gb_video.ppu.fetch_ob_oam_data[i] });
@@ -190,16 +191,10 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
         }
         std.debug.print("  OAM\n", .{});
         for (0..20) |i| {
-            const j = i * 4;
-            const k = (i + 20) * 4;
-            std.debug.print(
-                "  [{d:0>2}] {f}",
-                .{ i, @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[j]))) },
-            );
-            std.debug.print(
-                "    [{d:0>2}] {f}",
-                .{ i + 20, @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[k]))) },
-            );
+            const oam_j = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[i * 4])));
+            const oam_k = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[(i + 20) * 4])));
+            std.debug.print("  [{d:0>2}] {f}", .{ i, oam_j });
+            std.debug.print("    [{d:0>2}] {f}", .{ i + 20, oam_k });
             std.debug.print("\n", .{});
         }
     }

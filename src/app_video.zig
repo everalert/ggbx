@@ -94,7 +94,7 @@ pub fn update_tiles(self: *const Video) void {
             inline for (0..8) |i| {
                 const bi = bi_base + y_stride_total + i;
                 const px: u2 = @truncate(tile_row_pixels >> @as(u4, @truncate((7 - i) * 2)));
-                const ci = (self.ppu.BGP >> (@as(u3, px) * 2)) & 0b11; // TODO: use helper on ppu
+                const ci = self.ppu.BGP.read(px);
                 std.mem.bytesAsSlice(u32, self.framebuffer_vram_tiles)[bi] =
                     (@as(u32, PPU.COLOR_MAP[ci]) << 8) | 0x000000FF;
             }
