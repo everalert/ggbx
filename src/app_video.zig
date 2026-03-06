@@ -14,7 +14,6 @@ const PPU = @import("gb_ppu.zig");
 const Memory = @import("gb_memory.zig");
 
 ppu: PPU,
-memory: *Memory,
 
 texture_screen: *c.SDL_Texture,
 texture_vram_tiles: *c.SDL_Texture,
@@ -52,7 +51,6 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
 
     return Video{
         .ppu = .init(&PPUVTable, memory),
-        .memory = memory,
         .texture_screen = screen,
         .texture_vram_tiles = tiles,
         .texture_vram_maps = maps,

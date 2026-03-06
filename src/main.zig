@@ -15,6 +15,7 @@ const Cart = @import("gb_cart.zig");
 const Joypad = @import("gb_joypad.zig");
 
 const Video = @import("app_video.zig");
+const Input = @import("app_input.zig");
 
 const BOOT = @embedFile("boot-dmg");
 // test roms
@@ -74,12 +75,12 @@ const App = struct {
     alloc: std.mem.Allocator,
 
     rd: Renderer,
+    input: Input,
 
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
     gb_timer: Timer,
     gb_cart: Cart, // TODO: relocate
-    gb_joypad: Joypad, // TODO: impl a controller
 
     debug_step_enabled: bool,
     debug_step_once: bool,
@@ -98,14 +99,14 @@ const App = struct {
 
         self.rd = Renderer.init(&MEM_VIDEO, &self.gb_memory.memory) catch |e|
             panic("initializing RenderData failed: {t}", .{e});
+        self.input = .init(&self.gb_memory.memory);
 
         // APP
 
         self.gb_cart = .init_auto(GAME, &ERAM);
         self.gb_cpu = .init(&self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
-        self.gb_joypad = .init(&self.gb_memory.memory, &Joypad.VTable.NullVTable);
-        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_timer, &self.gb_joypad, &self.gb_cart, &WRAM, BOOT);
+        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_timer, &self.input.joypad, &self.gb_cart, &WRAM, BOOT);
 
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
@@ -146,16 +147,21 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
         c.SDL_EVENT_QUIT => {
             return c.SDL_APP_SUCCESS;
         },
-        c.SDL_EVENT_KEY_DOWN => {
-            switch (event.key.scancode) {
-                c.SDL_SCANCODE_SPACE => {
-                    app.debug_step_enabled = true;
-                    app.debug_step_once = true;
-                },
-                c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
-                c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
-                c.SDL_SCANCODE_P => app.debug_print = true,
-                else => {},
+        c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => {
+            const down = event.type == c.SDL_EVENT_KEY_DOWN;
+            app.input.handle_scancode(event.key.scancode, down);
+
+            if (down) {
+                switch (event.key.scancode) {
+                    c.SDL_SCANCODE_SPACE => {
+                        app.debug_step_enabled = true;
+                        app.debug_step_once = true;
+                    },
+                    c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
+                    c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
+                    c.SDL_SCANCODE_P => app.debug_print = true,
+                    else => {},
+                }
             }
         },
         else => {},
