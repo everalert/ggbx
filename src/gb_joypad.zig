@@ -39,8 +39,9 @@ pub fn init(mem: *Memory, vtbl: *const VTable) Joypad {
     };
 }
 
+// FIXME: seems to not ever send interrupt requests?
 pub fn report_button_down(self: *Joypad, key: Key) void {
-    const kind: Kind = .from_key(key);
+    const kind = key.kind();
     if (kind == .pad and !self.select_pad) return;
     if (kind == .btn and !self.select_btn) return;
 
@@ -53,16 +54,26 @@ pub fn report_button_down(self: *Joypad, key: Key) void {
     if ((@as(u4, 1) << @as(u2, @truncate(@intFromEnum(key)))) & keys == 0) self.mem.send_irq_joypad();
 }
 
-pub const Kind = enum(u1) {
-    pad = 0,
-    btn = 1,
+pub const Kind = enum(u1) { pad = 0, btn = 1 };
 
-    pub fn from_key(key: Key) Kind {
-        return @enumFromInt(@as(u1, @truncate((@intFromEnum(key) & 0b100) >> 2)));
+pub const Key = enum(u3) {
+    rt = 0,
+    lf = 1,
+    up = 2,
+    dn = 3,
+    a = 4,
+    b = 5,
+    se = 6,
+    st = 7,
+
+    pub fn kind(self: Key) Kind {
+        return @enumFromInt(@as(u1, @truncate((@intFromEnum(self) & 0b100) >> 2)));
+    }
+
+    pub fn mask(self: Key) u4 {
+        return @as(u4, 1) << @as(u2, @truncate(@intFromEnum(self)));
     }
 };
-
-pub const Key = enum(u3) { rt = 0, lf = 1, up = 2, dn = 3, a = 4, b = 5, se = 6, st = 7 };
 
 pub const VTable = struct {
     get_pad: *const fn (joy: *Joypad) u4,

@@ -90,7 +90,7 @@ const App = struct {
     pub fn init(self: *App) void {
         c.SDL_SetMainReady();
         SDLEP(c.SDL_SetAppMetadata("GGBX", "0.0.0", "com.galeforce.ggbx"));
-        SDLEP(c.SDL_Init(c.SDL_INIT_VIDEO));
+        SDLEP(c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_GAMEPAD));
 
         self.gpa = .{};
         self.alloc = self.gpa.allocator();
@@ -148,22 +148,23 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             return c.SDL_APP_SUCCESS;
         },
         c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => {
-            const down = event.type == c.SDL_EVENT_KEY_DOWN;
-            app.input.handle_scancode(event.key.scancode, down);
+            app.input.handle_event(event);
 
-            if (down) {
-                switch (event.key.scancode) {
-                    c.SDL_SCANCODE_SPACE => {
-                        app.debug_step_enabled = true;
-                        app.debug_step_once = true;
-                    },
-                    c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
-                    c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
-                    c.SDL_SCANCODE_P => app.debug_print = true,
-                    else => {},
-                }
-            }
+            if (event.key.down) switch (event.key.scancode) {
+                c.SDL_SCANCODE_SPACE => {
+                    app.debug_step_enabled = true;
+                    app.debug_step_once = true;
+                },
+                c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
+                c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
+                c.SDL_SCANCODE_P => app.debug_print = true,
+                else => {},
+            };
         },
+        c.SDL_EVENT_GAMEPAD_ADDED => app.input.handle_event(event),
+        c.SDL_EVENT_GAMEPAD_REMOVED => app.input.handle_event(event),
+        c.SDL_EVENT_GAMEPAD_AXIS_MOTION => app.input.handle_event(event),
+        c.SDL_EVENT_GAMEPAD_BUTTON_DOWN, c.SDL_EVENT_GAMEPAD_BUTTON_UP => app.input.handle_event(event),
         else => {},
     }
     return c.SDL_APP_CONTINUE;
