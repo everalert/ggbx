@@ -11,6 +11,7 @@ const Processor = @import("gb_processor.zig");
 const PPU = @import("gb_ppu.zig");
 const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
+const Joypad = @import("gb_joypad.zig");
 
 vtbl: *const VTable,
 
@@ -94,6 +95,7 @@ pub const StandardMemory = struct {
     CPU: *Processor,
     PPU: *PPU,
     Timer: *Timer,
+    Joypad: *Joypad,
     Cart: *Cart,
     WRAM: []u8,
     BOOT: []const u8,
@@ -104,7 +106,7 @@ pub const StandardMemory = struct {
     DMA_timer: u16,
     DMA_queued: bool,
 
-    pub fn init(cpu: *Processor, ppu: *PPU, timer: *Timer, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
+    pub fn init(cpu: *Processor, ppu: *PPU, timer: *Timer, joypad: *Joypad, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
         assert(wram.len == 0x2000);
         assert(boot.len == 0x100);
         return StandardMemory{
@@ -114,6 +116,7 @@ pub const StandardMemory = struct {
             .CPU = cpu,
             .PPU = ppu,
             .Timer = timer,
+            .Joypad = joypad,
             .Cart = cart,
             .WRAM = wram,
             .BOOT = boot,
@@ -169,6 +172,7 @@ pub const StandardMemory = struct {
             0xA000...0xBFFF => &self.Cart.bus, // SRAM
             0x8000...0x9FFF => &self.PPU.bus, // VRAM
             0xFE00...0xFE9F => &self.bus, // OAM
+            0xFF00 => &self.Joypad.bus, // JOYP/P1
             0xFF04...0xFF07 => &self.Timer.bus, // DIV/Timer
             0xFF40...0xFF45 => &self.PPU.bus, // PPU/LCD Registers
             0xFF46 => &self.bus, // OAM DMA managed directly on memory bus
@@ -234,7 +238,6 @@ pub const StandardMemory = struct {
             // "not usable" memory
             0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
-            0xFF00 => null, // TODO: impl joypad
             0xFF01...0xFF03 => &self.IOREG[addr & 0xFF],
             0xFF08...0xFF3F => &self.IOREG[addr & 0xFF],
             0xFF4C...0xFFFE => &self.IOREG[addr & 0xFF],
@@ -244,6 +247,7 @@ pub const StandardMemory = struct {
             0x0100...0x7FFF, // ROM
             0xA000...0xBFFF, // SRAM
             0x8000...0x9FFF, // VRAM
+            0xFF00, // JOYP/P1
             0xFF04...0xFF07, // Timer
             0xFF40...0xFF45, // PPU/LCD Registers
             0xFF46, // OAM DMA

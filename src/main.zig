@@ -12,19 +12,20 @@ const Memory = @import("gb_memory.zig");
 const PPU = @import("gb_ppu.zig");
 const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
+const Joypad = @import("gb_joypad.zig");
 
 const Video = @import("app_video.zig");
 
 const BOOT = @embedFile("boot-dmg");
 // test roms
-const GAME = @embedFile("game-dmg-acid2");
+//const GAME = @embedFile("game-dmg-acid2");
 //const GAME = @embedFile("game-blargg-cpu-instrs");
 //const GAME = @embedFile("game-blargg-cpu-instrs-01");
 //const GAME = @embedFile("game-bully");
 // games
 //const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-drmario");
-//const GAME = @embedFile("game-zelda");
+const GAME = @embedFile("game-zelda");
 //const GAME = @embedFile("game-pokemon"); // NOTE: MBC for this currently not implemented
 //const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");
@@ -78,6 +79,7 @@ const App = struct {
     gb_cpu: Processor,
     gb_timer: Timer,
     gb_cart: Cart, // TODO: relocate
+    gb_joypad: Joypad, // TODO: impl a controller
 
     debug_step_enabled: bool,
     debug_step_once: bool,
@@ -100,9 +102,10 @@ const App = struct {
         // APP
 
         self.gb_cart = .init_auto(GAME, &ERAM);
-        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_timer, &self.gb_cart, &WRAM, BOOT);
         self.gb_cpu = .init(&self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
+        self.gb_joypad = .init(&self.gb_memory.memory, &Joypad.VTable.NullVTable);
+        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_timer, &self.gb_joypad, &self.gb_cart, &WRAM, BOOT);
 
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
