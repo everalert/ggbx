@@ -4,6 +4,7 @@ const Input = @This();
 // TODO: input mapping
 // TODO: controller input
 // TODO: debug feature integration
+// TODO: SOCD cleaning opt
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -29,29 +30,26 @@ pub fn init(memory: *Memory) Input {
 
 pub fn handle_scancode(self: *Input, code: c_uint, down: bool) void {
     switch (code) {
-        c.SDL_SCANCODE_UP => self.pad.setValue(@intFromEnum(Joypad.Key.Up) % 4, down),
-        c.SDL_SCANCODE_DOWN => self.pad.setValue(@intFromEnum(Joypad.Key.Dn) % 4, down),
-        c.SDL_SCANCODE_LEFT => self.pad.setValue(@intFromEnum(Joypad.Key.Lf) % 4, down),
-        c.SDL_SCANCODE_RIGHT => self.pad.setValue(@intFromEnum(Joypad.Key.Rt) % 4, down),
-        c.SDL_SCANCODE_A => self.btn.setValue(@intFromEnum(Joypad.Key.A) % 4, down),
-        c.SDL_SCANCODE_S => self.btn.setValue(@intFromEnum(Joypad.Key.B) % 4, down),
-        c.SDL_SCANCODE_GRAVE => self.btn.setValue(@intFromEnum(Joypad.Key.Se) % 4, down), // tilde
-        c.SDL_SCANCODE_ESCAPE => self.btn.setValue(@intFromEnum(Joypad.Key.St) % 4, down),
+        c.SDL_SCANCODE_UP => self.set_joypad_key(.up, down),
+        c.SDL_SCANCODE_DOWN => self.set_joypad_key(.dn, down),
+        c.SDL_SCANCODE_LEFT => self.set_joypad_key(.lf, down),
+        c.SDL_SCANCODE_RIGHT => self.set_joypad_key(.rt, down),
+        c.SDL_SCANCODE_A => self.set_joypad_key(.a, down),
+        c.SDL_SCANCODE_S => self.set_joypad_key(.b, down),
+        c.SDL_SCANCODE_GRAVE => self.set_joypad_key(.se, down),
+        c.SDL_SCANCODE_ESCAPE => self.set_joypad_key(.st, down),
         else => {},
     }
+}
 
-    // send interrupts
-    if (down) switch (code) {
-        c.SDL_SCANCODE_UP => self.joypad.report_button_down(.Up),
-        c.SDL_SCANCODE_DOWN => self.joypad.report_button_down(.Dn),
-        c.SDL_SCANCODE_LEFT => self.joypad.report_button_down(.Lf),
-        c.SDL_SCANCODE_RIGHT => self.joypad.report_button_down(.Rt),
-        c.SDL_SCANCODE_A => self.joypad.report_button_down(.A),
-        c.SDL_SCANCODE_S => self.joypad.report_button_down(.B),
-        c.SDL_SCANCODE_GRAVE => self.joypad.report_button_down(.Se),
-        c.SDL_SCANCODE_ESCAPE => self.joypad.report_button_down(.St),
-        else => {},
-    };
+pub fn set_joypad_key(self: *Input, key: Joypad.Key, down: bool) void {
+    const kind: Joypad.Kind = .from_key(key);
+    switch (kind) {
+        .btn => self.btn.setValue(@intFromEnum(key) % 4, down),
+        .pad => self.pad.setValue(@intFromEnum(key) % 4, down),
+    }
+
+    if (down) self.joypad.report_button_down(key); // send interrupt
 }
 
 //------------------------------------------------------------------------------
