@@ -71,9 +71,13 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
     //    ".games/Zelda no Densetsu - Yume o Miru Shima (Japan) (Rev 1).gb",
     //}, // checksum: EA20B82A
     .{
-        "game-pokemon",
+        "game-pokemon-yellow",
         ".games/Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced).gb",
     }, // checksum: 7D527D62
+    .{
+        "game-pokemon-silver",
+        ".games/Pocket Monsters Gin (Japan) (SGB Enhanced) (GB Compatible).gbc",
+    }, // checksum: BE1B928A
     .{
         "game-tennis",
         ".games/Tennis (World).gb",
@@ -86,6 +90,10 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
         "game-dragonball",
         ".games/Dragon Ball Z - Gokuu Hishouden (Japan) (SGB Enhanced).gb",
     }, // checksum: 38DA46D7
+    .{
+        "game-warioland2",
+        ".games/Wario Land II (USA, Europe) (SGB Enhanced).gb",
+    }, // checksum: 9C54358D
     // temporary embedding of test roms so i can make golden files manually
     .{ "game-dmg-acid2", ".testing/suite/dmg-acid2/dmg-acid2.gb" },
     .{ "game-blargg-cpu-instrs", ".testing/suite/blargg/cpu_instrs/cpu_instrs.gb" },

@@ -11,7 +11,7 @@ const BusIOVTable = Memory.BusIO.BusIOVTable;
 rom: []const u8,
 ram: []u8,
 bus: BusIO, // unified bus; everything goes through mbc
-data: [8]u8, // arbitrary data for MBC to use as state
+data: [32]u8, // arbitrary data for MBC to use as state
 mbc: *const MemoryBankController,
 
 pub fn init(rom: []const u8, ram: []u8, mbc: *const MemoryBankController) Cart {
@@ -19,19 +19,22 @@ pub fn init(rom: []const u8, ram: []u8, mbc: *const MemoryBankController) Cart {
         .rom = rom,
         .ram = ram,
         .mbc = mbc,
-        .data = std.mem.zeroes([8]u8),
+        .data = std.mem.zeroes([32]u8),
         .bus = .{ .vtbl = &BusVtbl },
     };
 }
 
 pub fn init_auto(rom: []const u8, ram: []u8) Cart {
     //assert(!rom_is_cgb(rom)); // NOTE: disabled to allow some multiplat test roms to run
-    const mbc, const use_ram, _, _ = rom_cart_type_to_config(rom);
+    const mbc, const use_ram, _, _, _ = rom_cart_type_to_config(rom);
+    //const g_size = rom_size(rom);
+    const m_size = ram_size(rom);
+    //std.log.debug("init_auto   g_size={X:0>6} m_size={X:0>6}", .{ g_size, m_size });
     return Cart{
         .rom = rom,
-        .ram = if (use_ram) ram[0..ram_size(rom)] else &.{},
+        .ram = if (use_ram) ram[0..m_size] else &.{},
         .mbc = mbc,
-        .data = std.mem.zeroes([8]u8),
+        .data = std.mem.zeroes([32]u8),
         .bus = .{ .vtbl = &BusVtbl },
     };
 }
@@ -47,7 +50,7 @@ fn rom_size(rom: []const u8) u24 {
     return @as(u24, 0x8000) << @as(u4, @truncate(size));
 }
 
-// FIXME: special case for MBC2 (512 nibbles)
+// FIXME: special case for MBC2 (0x200 nibbles)
 fn ram_size(rom: []const u8) u24 {
     const size = rom[0x149];
     return switch (size) {
@@ -62,21 +65,34 @@ fn ram_size(rom: []const u8) u24 {
 }
 
 // NOTE: "battery" means the ram is also a savefile
-//                                                   MBC                          RAM   BAT   RMBL
-fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool, bool } {
+//                                                   MBC                          RAM   BAT   RMBL  RTC
+fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool, bool, bool } {
     return switch (rom[0x147]) {
-        0x00 => .{ &NoController, false, false, false },
-        0x01 => .{ &MBC1, false, false, false },
-        0x02 => .{ &MBC1, true, false, false },
-        0x03 => .{ &MBC1, true, true, false },
-        0x05 => .{ &MBC2, true, false, false }, // WARN: officially "no" ram, but has onboard 0x200 nibbles
-        0x06 => .{ &MBC2, true, true, false }, // WARN: officially "no" ram, but has onboard 0x200 nibbles
-        0x19 => .{ &MBC5, false, false, false },
-        0x1A => .{ &MBC5, true, false, false },
-        0x1B => .{ &MBC5, true, true, false },
-        0x1C => .{ &MBC5, false, false, true },
-        0x1D => .{ &MBC5, true, false, true },
-        0x1E => .{ &MBC5, true, true, true },
+        0x00 => .{ &NoMBC, false, false, false, false },
+        // MBC1
+        0x01 => .{ &MBC1, false, false, false, false },
+        0x02 => .{ &MBC1, true, false, false, false },
+        0x03 => .{ &MBC1, true, true, false, false },
+        // MBC2
+        0x05 => .{ &MBC2, true, false, false, false }, // WARN: officially "no" ram, but onboard 0x200 nibbles
+        0x06 => .{ &MBC2, true, true, false, false }, // WARN: officially "no" ram, but onboard 0x200 nibbles
+        // MMM01
+        //0x0B => .{ &MMM01, false, false, false, false },
+        //0x0C => .{ &MMM01, true, false, false, false },
+        //0x0D => .{ &MMM01, true, true, false, false },
+        // MBC3
+        0x0F => .{ &MBC3, false, false, false, true },
+        0x10 => .{ &MBC3, true, true, false, true },
+        0x11 => .{ &MBC3, false, false, false, false },
+        0x12 => .{ &MBC3, true, false, false, false },
+        0x13 => .{ &MBC3, true, true, false, false },
+        // MBC5
+        0x19 => .{ &MBC5, false, false, false, false },
+        0x1A => .{ &MBC5, true, false, false, false },
+        0x1B => .{ &MBC5, true, true, false, false },
+        0x1C => .{ &MBC5, false, false, true, false },
+        0x1D => .{ &MBC5, true, false, true, false },
+        0x1E => .{ &MBC5, true, true, true, false },
         else => |ct| panic("unsupported cart auto-type: {X:0>2}", .{ct}),
     };
 }
@@ -107,17 +123,17 @@ pub const MemoryBankController = struct {
 
 //const Kind = enum { None, MBC1, MBC2, MBC3, MBC30, MBC5, MBC6, MBC7, MMM01, M161, HuC1, HuC3, TAMA5, MBC1M, EMS, WisdomTree };
 
-pub const NoController = MemoryBankController{
-    .read = no_controller_read,
-    .write = no_controller_write,
+pub const NoMBC = MemoryBankController{
+    .read = no_mbc_read,
+    .write = no_mbc_write,
 };
 
-fn no_controller_read(c: *Cart, addr: u16) u8 {
+fn no_mbc_read(c: *Cart, addr: u16) u8 {
     if (addr >= 0x8000) return 0xFF;
     return c.rom[addr];
 }
 
-fn no_controller_write(_: *Cart, _: u16, _: u8) void {
+fn no_mbc_write(_: *Cart, _: u16, _: u8) void {
     return; // write ignored entirely with no MBC
 }
 
@@ -207,6 +223,75 @@ fn mbc2_write(c: *Cart, addr: u16, value: u8) void {
         0xA000...0xBFFF => {
             if (c.ram.len == 0 or c.data[MBC2_RAMG] != 0b1010) return;
             c.ram[addr & 0x1FF] = value & 0x0F; // 4-bit ram
+        },
+        else => unreachable,
+    }
+}
+
+pub const MBC3 = MemoryBankController{
+    .read = mbc3_read,
+    .write = mbc3_write,
+};
+
+const MBC3_RAMG = 0;
+const MBC3_ROMB = 1;
+const MBC3_RAMB = 2;
+const MBC3_RLAT = 3; // latch
+const MBC3_RTCS = 0x08; // NOTE: values are picked so that game values can be used to index these directly
+const MBC3_RTCM = 0x09;
+const MBC3_RTCH = 0x0A;
+const MBC3_RTCDL = 0x0B;
+const MBC3_RTCDH = 0x0C;
+const MBC3_LAT_RTCS = 0x18;
+const MBC3_LAT_RTCM = 0x19;
+const MBC3_LAT_RTCH = 0x1A;
+const MBC3_LAT_RTCDL = 0x1B;
+const MBC3_LAT_RTCDH = 0x1C;
+
+// FIXME: impl mbc3; current contents copied from mbc1
+fn mbc3_read(c: *Cart, addr: u16) u8 {
+    return switch (addr) {
+        0x0000...0x3FFF => c.rom[addr],
+        0x4000...0x7FFF => c.rom[@as(usize, 0x4000) * c.data[MBC3_ROMB] + (addr & 0x3FFF)],
+        0xA000...0xBFFF => blk: switch (c.data[MBC3_RAMB]) {
+            0x00...0x03 => {
+                // TODO: no ram or disabled ram returns undefined values; decide
+                //  whether there is a better value to return here than always 0xFF
+                if (c.ram.len == 0 or c.data[MBC3_RAMG] != 0b1010) break :blk 0xFF;
+                break :blk c.ram[@as(usize, 0x2000) * c.data[MBC3_RAMB] + (addr & 0x1FFF)];
+            },
+            0x08...0x0C => break :blk c.data[0x10 + c.data[MBC3_RAMB]],
+            else => 0xFF, // FIXME: confirm what happens when invalid value set
+        },
+        else => unreachable,
+    };
+}
+
+// FIXME: impl mbc3; current contents copied from mbc1
+fn mbc3_write(c: *Cart, addr: u16, value: u8) void {
+    switch (addr) {
+        0x0000...0x1FFF => c.data[MBC3_RAMG] = value & 0x0F,
+        0x2000...0x3FFF => c.data[MBC3_ROMB] = @max(value & 0x7F, 1),
+        0x4000...0x5FFF => c.data[MBC3_RAMB] = value & 0x0F,
+        0x6000...0x7FFF => {
+            if (c.data[MBC3_RLAT] == 0 and value == 1) {
+                c.data[MBC3_LAT_RTCS] = c.data[MBC3_RTCS];
+                c.data[MBC3_LAT_RTCM] = c.data[MBC3_RTCM];
+                c.data[MBC3_LAT_RTCH] = c.data[MBC3_RTCH];
+                c.data[MBC3_LAT_RTCDL] = c.data[MBC3_RTCDL];
+                c.data[MBC3_LAT_RTCDH] = c.data[MBC3_RTCDH];
+            }
+            c.data[MBC3_RLAT] = value;
+        },
+        0xA000...0xBFFF => {
+            switch (c.data[MBC3_RAMB]) {
+                0x00...0x03 => {
+                    if (c.ram.len == 0 or c.data[MBC3_RAMG] != 0b1010) return;
+                    c.ram[@as(usize, 0x2000) * c.data[MBC3_RAMB] + (addr & 0x1FFF)] = value;
+                },
+                0x08...0x0C => c.data[c.data[MBC3_RAMB]] = value,
+                else => {}, // FIXME: confirm what happens when invalid value set
+            }
         },
         else => unreachable,
     }
