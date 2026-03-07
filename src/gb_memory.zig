@@ -149,6 +149,7 @@ pub const StandardMemory = struct {
 
         self.PPU.tick();
         self.Timer.tick();
+        self.Cart.tick();
     }
 
     fn read(m: *Memory, addr: u16) u8 {

@@ -39,6 +39,11 @@ pub fn init_auto(rom: []const u8, ram: []u8) Cart {
     };
 }
 
+// t-cycles
+pub fn tick(self: *Cart) void {
+    self.mbc.tick(self);
+}
+
 fn rom_is_cgb(rom: []const u8) bool {
     return (rom[0x143] & 0x80) > 0;
 }
@@ -117,6 +122,7 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
 //------------------------------------------------------------------------------
 
 pub const MemoryBankController = struct {
+    tick: *const fn (c: *Cart) void, // t-cycles
     read: *const fn (c: *Cart, addr: u16) u8,
     write: *const fn (c: *Cart, addr: u16, value: u8) void,
 };
@@ -124,9 +130,14 @@ pub const MemoryBankController = struct {
 //const Kind = enum { None, MBC1, MBC2, MBC3, MBC30, MBC5, MBC6, MBC7, MMM01, M161, HuC1, HuC3, TAMA5, MBC1M, EMS, WisdomTree };
 
 pub const NoMBC = MemoryBankController{
+    .tick = no_mbc_tick,
     .read = no_mbc_read,
     .write = no_mbc_write,
 };
+
+fn no_mbc_tick(_: *Cart) void {
+    return; // do nothing; tick is primarily for realtime add-ons (RTC, rumble, etc.)
+}
 
 fn no_mbc_read(c: *Cart, addr: u16) u8 {
     if (addr >= 0x8000) return 0xFF;
@@ -138,6 +149,7 @@ fn no_mbc_write(_: *Cart, _: u16, _: u8) void {
 }
 
 pub const MBC1 = MemoryBankController{
+    .tick = no_mbc_tick,
     .read = mbc1_read,
     .write = mbc1_write,
 };
@@ -189,6 +201,7 @@ fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
 }
 
 pub const MBC2 = MemoryBankController{
+    .tick = no_mbc_tick,
     .read = mbc2_read,
     .write = mbc2_write,
 };
@@ -229,14 +242,29 @@ fn mbc2_write(c: *Cart, addr: u16, value: u8) void {
 }
 
 pub const MBC3 = MemoryBankController{
+    .tick = mbc3_tick,
     .read = mbc3_read,
     .write = mbc3_write,
+};
+
+// TODO: check if endianness matters here wrt packed structs (i.e. for day counter)
+// NOTE: aligned to match MBC3 registers
+pub const RTC = packed struct(u72) {
+    Clock: u32,
+    S: u8, // u6 + padding
+    M: u8, // u6 + padding
+    H: u8, // u5 + padding
+    D: u9,
+    _: u5,
+    Halt: bool,
+    Carry: bool,
 };
 
 const MBC3_RAMG = 0;
 const MBC3_ROMB = 1;
 const MBC3_RAMB = 2;
 const MBC3_RLAT = 3; // latch
+const MBC3_RTC = 4; // u32 clock timer
 const MBC3_RTCS = 0x08; // NOTE: values are picked so that game values can be used to index these directly
 const MBC3_RTCM = 0x09;
 const MBC3_RTCH = 0x0A;
@@ -247,6 +275,26 @@ const MBC3_LAT_RTCM = 0x19;
 const MBC3_LAT_RTCH = 0x1A;
 const MBC3_LAT_RTCDL = 0x1B;
 const MBC3_LAT_RTCDH = 0x1C;
+
+fn mbc3_tick(c: *Cart) void {
+    const rtc: *align(1) RTC = std.mem.bytesAsValue(RTC, c.data[MBC3_RTC .. MBC3_RTC + 11]);
+    if (rtc.Halt) return;
+
+    rtc.Clock = (rtc.Clock + 1) % 4194304; // FIXME: confirm this actually holds for off-clockrate game boys
+    if (rtc.Clock > 0) return;
+
+    rtc.S = (rtc.S + 1) % 60;
+    if (rtc.S > 0) return;
+
+    rtc.M = (rtc.M + 1) % 60;
+    if (rtc.M > 0) return;
+
+    rtc.H = (rtc.H + 1) % 24;
+    if (rtc.H > 0) return;
+
+    rtc.D +%= 1;
+    if (rtc.D == 0) rtc.Carry = true;
+}
 
 // FIXME: impl mbc3; current contents copied from mbc1
 fn mbc3_read(c: *Cart, addr: u16) u8 {
@@ -298,6 +346,7 @@ fn mbc3_write(c: *Cart, addr: u16, value: u8) void {
 }
 
 pub const MBC5 = MemoryBankController{
+    .tick = no_mbc_tick,
     .read = mbc5_read,
     .write = mbc5_write,
 };
@@ -348,10 +397,7 @@ fn mbc5_write(c: *Cart, addr: u16, value: u8) void {
     }
 }
 
-//pub const MBC_MBC2 = struct {};
-//pub const MBC_MBC3 = struct {};
 //pub const MBC_MBC30 = struct {};
-//pub const MBC_MBC5 = struct {};
 //pub const MBC_MBC6 = struct {};
 //pub const MBC_MBC7 = struct {};
 //pub const MBC_MMM01 = struct {};
