@@ -26,27 +26,39 @@ pub fn init(rom: []const u8, ram: []u8, mbc: *const MemoryBankController) Cart {
 
 pub fn init_auto(rom: []const u8, ram: []u8) Cart {
     //assert(!rom_is_cgb(rom)); // NOTE: disabled to allow some multiplat test roms to run
-    const mbc, _, _ = rom_cart_type_to_config(rom);
+    const mbc, const use_ram, _, _ = rom_cart_type_to_config(rom);
     return Cart{
         .rom = rom,
-        .ram = ram,
+        .ram = if (use_ram) ram[0..ram_size(rom)] else &.{},
         .mbc = mbc,
         .data = std.mem.zeroes([8]u8),
         .bus = .{ .vtbl = &BusVtbl },
     };
 }
 
-inline fn rom_is_cgb(rom: []const u8) bool {
+fn rom_is_cgb(rom: []const u8) bool {
     return (rom[0x143] & 0x80) > 0;
 }
 
-//                                                   MBC                          RAM   BAT
-fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool } {
+fn ram_size(rom: []const u8) u24 {
+    const size = rom[0x148];
+    if (size > 8) panic("unsupported cart ram size: 0x{X:0>2}", .{size});
+    return @as(u24, 0x8000) << @as(u4, @truncate(size));
+}
+
+//                                                   MBC                          RAM   BAT   RMBL
+fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool, bool } {
     return switch (rom[0x147]) {
-        0x00 => .{ &NoController, false, false },
-        0x01 => .{ &MBC1, false, false },
-        0x02 => .{ &MBC1, true, false },
-        0x03 => .{ &MBC1, true, true },
+        0x00 => .{ &NoController, false, false, false },
+        0x01 => .{ &MBC1, false, false, false },
+        0x02 => .{ &MBC1, true, false, false },
+        0x03 => .{ &MBC1, true, true, false },
+        0x19 => .{ &MBC5, false, false, false },
+        0x1A => .{ &MBC5, true, false, false },
+        0x1B => .{ &MBC5, true, true, false },
+        0x1C => .{ &MBC5, false, false, true },
+        0x1D => .{ &MBC5, true, false, true },
+        0x1E => .{ &MBC5, true, true, true },
         else => |ct| panic("unsupported cart auto-type: {X:0>2}", .{ct}),
     };
 }
@@ -96,23 +108,28 @@ pub const MBC1 = MemoryBankController{
     .write = mbc1_write,
 };
 
+const MBC1_RAMG = 0;
+const MBC1_BANK1 = 1;
+const MBC1_BANK2 = 2;
+const MBC1_MODE = 3;
+
 fn mbc1_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
         0x0000...0x3FFF => blk: {
-            const bank_offset = (@as(u21, c.data[2]) << 19) * c.data[3];
+            const bank_offset = (@as(u21, c.data[MBC1_BANK2]) << 19) * c.data[MBC1_MODE];
             break :blk c.rom[bank_offset + addr];
         },
         0x4000...0x7FFF => blk: {
-            const bank = (@as(u21, c.data[2]) << 5) | c.data[1];
+            const bank = (@as(u21, c.data[MBC1_BANK2]) << 5) | c.data[MBC1_BANK1];
             const banked_addr = (bank << 14) | (addr & 0x3FFF);
             break :blk c.rom[banked_addr];
         },
         0xA000...0xBFFF => blk: {
             // TODO: no ram or disabled ram returns undefined values; decide whether
             //  there is a better value to return here than always 0xFF
-            if (c.ram.len == 0 or c.data[0] != 0b1010) return 0xFF;
+            if (c.ram.len == 0 or c.data[MBC1_RAMG] != 0b1010) return 0xFF;
 
-            const bank_offset = (@as(u16, c.data[2]) << 13) * c.data[3];
+            const bank_offset = (@as(u16, c.data[MBC1_BANK2]) << 13) * c.data[MBC1_MODE];
             const banked_addr = bank_offset + (addr & 0x1FFF);
             break :blk c.ram[banked_addr];
         },
@@ -122,16 +139,67 @@ fn mbc1_read(c: *Cart, addr: u16) u8 {
 
 fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
     switch (addr) {
-        0x0000...0x1FFF => c.data[0] = value & 0x0F, // RAMG
-        0x2000...0x3FFF => c.data[1] = @max(value & 0x1F, 1), // BANK1
-        0x4000...0x5FFF => c.data[2] = value & 0x03, // BANK2
-        0x6000...0x7FFF => c.data[3] = value & 0x01, // MODE
+        0x0000...0x1FFF => c.data[MBC1_RAMG] = value & 0x0F,
+        0x2000...0x3FFF => c.data[MBC1_BANK1] = @max(value & 0x1F, 1),
+        0x4000...0x5FFF => c.data[MBC1_BANK2] = value & 0x03,
+        0x6000...0x7FFF => c.data[MBC1_MODE] = value & 0x01,
         0xA000...0xBFFF => {
-            if (c.ram.len == 0 or c.data[0] != 0b1010) return;
+            if (c.ram.len == 0 or c.data[MBC1_RAMG] != 0b1010) return;
 
-            const bank_offset = (@as(u16, c.data[2]) << 13) * c.data[3];
+            const bank_offset = (@as(u16, c.data[MBC1_BANK2]) << 13) * c.data[MBC1_MODE];
             const banked_addr = bank_offset + (addr & 0x1FFF);
             c.ram[banked_addr] = value;
+        },
+        else => unreachable,
+    }
+}
+
+pub const MBC5 = MemoryBankController{
+    .read = mbc5_read,
+    .write = mbc5_write,
+};
+
+// FIXME: impl ram wrapping? (also for MBC1)
+
+const MBC5_RAMG = 0;
+const MBC5_ROMB0 = 1;
+const MBC5_ROMB1 = 2;
+const MBC5_RAMB = 3;
+
+fn mbc5_read(c: *Cart, addr: u16) u8 {
+    return switch (addr) {
+        0x0000...0x3FFF => c.rom[addr],
+        0x4000...0x7FFF => blk: {
+            const bank = (@as(u22, c.data[MBC5_ROMB1]) << 8) | c.data[MBC5_ROMB0];
+            const bank_addr = (bank << 14) | (addr & 0x3FFF);
+            break :blk c.rom[bank_addr];
+        },
+        0xA000...0xBFFF => blk: {
+            // TODO: no ram or disabled ram returns undefined values; decide whether
+            //  there is a better value to return here than always 0xFF
+            if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) break :blk 0xFF;
+            const bank_addr = (@as(u16, c.data[MBC5_RAMB]) << 13) + (addr & 0x1FFF);
+            break :blk c.ram[bank_addr];
+
+            //const bank_offset = (@as(u16, c.data[2]) << 13) * c.data[3];
+            //const banked_addr = bank_offset + (addr & 0x1FFF);
+            //break :blk c.ram[banked_addr];
+        },
+        else => unreachable,
+    };
+}
+
+fn mbc5_write(c: *Cart, addr: u16, value: u8) void {
+    switch (addr) {
+        0x0000...0x1FFF => c.data[MBC5_RAMG] = value,
+        0x2000...0x2FFF => c.data[MBC5_ROMB0] = value,
+        0x3000...0x3FFF => c.data[MBC5_ROMB1] = value & 0x01,
+        0x4000...0x5FFF => c.data[MBC5_RAMB] = value & 0x0F,
+        0x6000...0x7FFF => {}, // unmapped for write
+        0xA000...0xBFFF => {
+            if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) return;
+            const bank_addr = (@as(u16, c.data[MBC5_RAMB]) << 13) + (addr & 0x1FFF);
+            c.ram[bank_addr] = value;
         },
         else => unreachable,
     }
