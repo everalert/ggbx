@@ -27,12 +27,14 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-drmario");
 //const GAME = @embedFile("game-zelda");
-const GAME = @embedFile("game-pokemon"); // type 1B: MBC5+RAM+BATTERY
+//const GAME = @embedFile("game-pokemon"); // type 1B: MBC5+RAM+BATTERY
 //const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");
+const GAME = @embedFile("game-kirbypinball"); // type 06: MBC2+BATTERY
+//const GAME = @embedFile("game-dragonball"); // MBC2 of some kind
 
 //var ERAM = std.mem.zeroes([0x20000]u8); // 0x8000 = enough for MBC1, 0x20000 = enough for MBC5
-var ERAM = std.mem.zeroes([0x800000]u8); // max ram size regardless of cart/mapper (8MiB)
+var ERAM = std.mem.zeroes([0x20000]u8); // max ram size regardless of cart/mapper (128KiB)
 var WRAM = std.mem.zeroes([0x2000]u8);
 var MEM_VIDEO = std.mem.zeroes([Video.SIZE_MEMORY]u8);
 

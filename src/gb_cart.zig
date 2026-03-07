@@ -40,12 +40,28 @@ fn rom_is_cgb(rom: []const u8) bool {
     return (rom[0x143] & 0x80) > 0;
 }
 
-fn ram_size(rom: []const u8) u24 {
+// TODO: 0x51, 0x52, 0x53?
+fn rom_size(rom: []const u8) u24 {
     const size = rom[0x148];
-    if (size > 8) panic("unsupported cart ram size: 0x{X:0>2}", .{size});
+    if (size > 8) panic("unsupported ROM size: 0x{X:0>2}", .{size});
     return @as(u24, 0x8000) << @as(u4, @truncate(size));
 }
 
+// FIXME: special case for MBC2 (512 nibbles)
+fn ram_size(rom: []const u8) u24 {
+    const size = rom[0x149];
+    return switch (size) {
+        0x00 => 0x0,
+        0x01 => 0x800, // 2KiB
+        0x02 => 0x2000, // 8KiB
+        0x03 => 0x8000, // 32KiB
+        0x04 => 0x20000, // 128KiB
+        0x05 => 0x10000, // 64KiB
+        else => panic("unsupported RAM size: 0x{X:0>2}", .{size}),
+    };
+}
+
+// NOTE: "battery" means the ram is also a savefile
 //                                                   MBC                          RAM   BAT   RMBL
 fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool, bool } {
     return switch (rom[0x147]) {
@@ -53,6 +69,8 @@ fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController
         0x01 => .{ &MBC1, false, false, false },
         0x02 => .{ &MBC1, true, false, false },
         0x03 => .{ &MBC1, true, true, false },
+        0x05 => .{ &MBC2, true, false, false }, // WARN: officially "no" ram, but has onboard 0x200 nibbles
+        0x06 => .{ &MBC2, true, true, false }, // WARN: officially "no" ram, but has onboard 0x200 nibbles
         0x19 => .{ &MBC5, false, false, false },
         0x1A => .{ &MBC5, true, false, false },
         0x1B => .{ &MBC5, true, true, false },
@@ -149,6 +167,46 @@ fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
             const bank_offset = (@as(u16, c.data[MBC1_BANK2]) << 13) * c.data[MBC1_MODE];
             const banked_addr = bank_offset + (addr & 0x1FFF);
             c.ram[banked_addr] = value;
+        },
+        else => unreachable,
+    }
+}
+
+pub const MBC2 = MemoryBankController{
+    .read = mbc2_read,
+    .write = mbc2_write,
+};
+
+// WARN: apparently default ROMB is 1, not 0; impl?
+
+const MBC2_RAMG = 0;
+const MBC2_ROMB = 1;
+
+fn mbc2_read(c: *Cart, addr: u16) u8 {
+    return switch (addr) {
+        0x0000...0x3FFF => c.rom[addr],
+        0x4000...0x7FFF => c.rom[@as(usize, 0x4000) * c.data[MBC2_ROMB] + (addr & 0x3FFF)],
+        0xA000...0xBFFF => {
+            // TODO: disabled ram returns undefined values, and accessed ram is
+            //  undefined in the upper bits; decide whether there is a better
+            //  value to return here than always 0xFx/0xFF
+            if (c.ram.len == 0 or c.data[MBC2_RAMG] != 0b1010) return 0xFF;
+            return 0xF0 | c.ram[addr & 0x1FF]; // 4-bit ram
+        },
+        else => unreachable,
+    };
+}
+
+fn mbc2_write(c: *Cart, addr: u16, value: u8) void {
+    switch (addr) {
+        0x0000...0x3FFF => switch (@as(u1, @truncate((addr & 0x100) >> 8))) {
+            0 => c.data[MBC2_RAMG] = value & 0x0F,
+            1 => c.data[MBC2_ROMB] = @max(value & 0x0F, 1),
+        },
+        0x4000...0x7FFF => {}, // FIXME: confirm do nothing here
+        0xA000...0xBFFF => {
+            if (c.ram.len == 0 or c.data[MBC2_RAMG] != 0b1010) return;
+            c.ram[addr & 0x1FF] = value & 0x0F; // 4-bit ram
         },
         else => unreachable,
     }
