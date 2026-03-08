@@ -10,6 +10,7 @@ const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 const Processor = @import("gb_processor.zig");
 const Memory = @import("gb_memory.zig");
 const PPU = @import("gb_ppu.zig");
+const APU = @import("gb_apu.zig");
 const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
 const Joypad = @import("gb_joypad.zig");
@@ -24,14 +25,14 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-blargg-cpu-instrs-01");
 //const GAME = @embedFile("game-bully");
 // games
-const GAME = @embedFile("game-mario");
+const GAME = @embedFile("game-tetris");
+//const GAME = @embedFile("game-tennis");
+//const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-drmario");
 //const GAME = @embedFile("game-zelda");
 //const GAME = @embedFile("game-pokemon-yellow"); // type 1B: MBC5+RAM+BATTERY
 //const GAME = @embedFile("game-pokemon-silver"); // type 10: MBC3+RAM+BATTERY+RTC
 //const GAME = @embedFile("game-warioland2"); // type 13: MBC3+RAM+BATTERY
-//const GAME = @embedFile("game-tetris");
-//const GAME = @embedFile("game-tennis");
 //const GAME = @embedFile("game-kirbypinball"); // type 06: MBC2+BATTERY
 //const GAME = @embedFile("game-dragonball"); // type 06: MBC2+BATTERY
 
@@ -86,6 +87,7 @@ const App = struct {
 
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
+    gb_apu: APU,
     gb_timer: Timer,
     gb_cart: Cart, // TODO: relocate
 
@@ -116,10 +118,12 @@ const App = struct {
 
         self.gb_cart = .init_auto(GAME, &ERAM);
         self.gb_cpu = .init(&self.gb_memory.memory);
+        self.gb_apu = .init(&APU.NullVTable, &self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
         self.gb_memory = .init(
             &self.gb_cpu,
             &self.rd.gb_video.ppu,
+            &self.gb_apu,
             &self.gb_timer,
             &self.input.joypad,
             &self.gb_cart,
@@ -130,7 +134,7 @@ const App = struct {
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
         // skip boot sequence for now
-        while (self.gb_cpu.PC != 0x100) try self.gb_cpu.tick();
+        //while (self.gb_cpu.PC != 0x100) try self.gb_cpu.tick();
 
         self.debug_step_enabled = false;
         self.debug_step_once = false;

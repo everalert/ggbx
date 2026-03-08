@@ -9,6 +9,7 @@ const assert = std.debug.assert;
 
 const Processor = @import("gb_processor.zig");
 const PPU = @import("gb_ppu.zig");
+const APU = @import("gb_apu.zig");
 const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
 const Joypad = @import("gb_joypad.zig");
@@ -94,6 +95,7 @@ pub const StandardMemory = struct {
 
     CPU: *Processor,
     PPU: *PPU,
+    APU: *APU,
     Timer: *Timer,
     Joypad: *Joypad,
     Cart: *Cart,
@@ -106,7 +108,7 @@ pub const StandardMemory = struct {
     DMA_timer: u16,
     DMA_queued: bool,
 
-    pub fn init(cpu: *Processor, ppu: *PPU, timer: *Timer, joypad: *Joypad, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
+    pub fn init(cpu: *Processor, ppu: *PPU, apu: *APU, timer: *Timer, joypad: *Joypad, cart: *Cart, wram: []u8, boot: []const u8) StandardMemory {
         assert(wram.len == 0x2000);
         assert(boot.len == 0x100);
         return StandardMemory{
@@ -115,6 +117,7 @@ pub const StandardMemory = struct {
             .timer = 0,
             .CPU = cpu,
             .PPU = ppu,
+            .APU = apu,
             .Timer = timer,
             .Joypad = joypad,
             .Cart = cart,
@@ -147,9 +150,10 @@ pub const StandardMemory = struct {
             for (0..160) |i| self.OAM[i] = self.memory.read(source + @as(u16, @truncate(i)));
         }
 
-        self.PPU.tick();
         self.Timer.tick();
         self.Cart.tick();
+        self.PPU.tick();
+        self.APU.tick();
     }
 
     fn read(m: *Memory, addr: u16) u8 {
@@ -175,6 +179,8 @@ pub const StandardMemory = struct {
             0xFE00...0xFE9F => &self.bus, // OAM
             0xFF00 => &self.Joypad.bus, // JOYP/P1
             0xFF04...0xFF07 => &self.Timer.bus, // DIV/Timer
+            0xFF10...0xFF26 => &self.APU.bus, // APU Registers
+            0xFF30...0xFF3F => &self.APU.bus, // APU Wave RAM
             0xFF40...0xFF45 => &self.PPU.bus, // PPU/LCD Registers
             0xFF46 => &self.bus, // OAM DMA managed directly on memory bus
             0xFF47...0xFF4B => &self.PPU.bus, // PPU/LCD Registers
@@ -239,8 +245,11 @@ pub const StandardMemory = struct {
             // "not usable" memory
             0xFEA0...0xFEFF => null, // FIXME: check if there is any special behaviour needed here
             // IO, HRAM, IER
-            0xFF01...0xFF03 => &self.IOREG[addr & 0xFF],
-            0xFF08...0xFF3F => &self.IOREG[addr & 0xFF],
+            0xFF01...0xFF02 => &self.IOREG[addr & 0xFF], // SB, SE
+            0xFF03 => null,
+            0xFF08...0xFF0E => null,
+            0xFF0F => &self.IOREG[addr & 0xFF], // IF
+            0xFF27...0xFF2F => null,
             0xFF4C...0xFFFE => &self.IOREG[addr & 0xFF],
             0xFFFF => &self.CPU.IE, // FIXME: confirm mapping direct to cpu reg is actually correct
             // implemented elsewhere
@@ -250,6 +259,8 @@ pub const StandardMemory = struct {
             0x8000...0x9FFF, // VRAM
             0xFF00, // JOYP/P1
             0xFF04...0xFF07, // Timer
+            0xFF10...0xFF26, // APU Registers
+            0xFF30...0xFF3F, // APU Wave RAM
             0xFF40...0xFF45, // PPU/LCD Registers
             0xFF46, // OAM DMA
             0xFF47...0xFF4B, // PPU/LCD Registers
