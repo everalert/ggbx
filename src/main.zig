@@ -24,11 +24,11 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-blargg-cpu-instrs-01");
 //const GAME = @embedFile("game-bully");
 // games
-//const GAME = @embedFile("game-mario");
+const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-drmario");
 //const GAME = @embedFile("game-zelda");
 //const GAME = @embedFile("game-pokemon-yellow"); // type 1B: MBC5+RAM+BATTERY
-const GAME = @embedFile("game-pokemon-silver"); // type 10: MBC3+RAM+BATTERY+RTC
+//const GAME = @embedFile("game-pokemon-silver"); // type 10: MBC3+RAM+BATTERY+RTC
 //const GAME = @embedFile("game-warioland2"); // type 13: MBC3+RAM+BATTERY
 //const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");
@@ -54,7 +54,7 @@ const Renderer = struct {
         var window: ?*c.SDL_Window = undefined;
         var renderer: ?*c.SDL_Renderer = undefined;
 
-        SDLE(c.SDL_SetHint(c.SDL_HINT_RENDER_VSYNC, "1")) catch {};
+        SDLE(c.SDL_SetHint(c.SDL_HINT_RENDER_VSYNC, "0")) catch {};
         try SDLE(c.SDL_CreateWindowAndRenderer("GGBX", WINDOW_W, WINDOW_H, 0, &window, &renderer));
         errdefer comptime unreachable;
 
@@ -81,6 +81,9 @@ const App = struct {
     rd: Renderer,
     input: Input,
 
+    time: i64,
+    time_accumulator: i64,
+
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
     gb_timer: Timer,
@@ -88,6 +91,7 @@ const App = struct {
 
     debug_step_enabled: bool,
     debug_step_once: bool,
+    debug_uncap_framerate: bool,
     debug_show_vram: bool,
     debug_print: bool,
 
@@ -107,10 +111,21 @@ const App = struct {
 
         // APP
 
+        self.time = 0;
+        self.time_accumulator = 0;
+
         self.gb_cart = .init_auto(GAME, &ERAM);
         self.gb_cpu = .init(&self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
-        self.gb_memory = .init(&self.gb_cpu, &self.rd.gb_video.ppu, &self.gb_timer, &self.input.joypad, &self.gb_cart, &WRAM, BOOT);
+        self.gb_memory = .init(
+            &self.gb_cpu,
+            &self.rd.gb_video.ppu,
+            &self.gb_timer,
+            &self.input.joypad,
+            &self.gb_cart,
+            &WRAM,
+            BOOT,
+        );
 
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
@@ -119,6 +134,7 @@ const App = struct {
 
         self.debug_step_enabled = false;
         self.debug_step_once = false;
+        self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
         self.debug_print = false;
     }
@@ -154,16 +170,21 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
         c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => {
             app.input.handle_event(event);
 
-            if (event.key.down) switch (event.key.scancode) {
-                c.SDL_SCANCODE_SPACE => {
+            switch (event.key.scancode) {
+                c.SDL_SCANCODE_SPACE => if (event.key.down) {
                     app.debug_step_enabled = true;
                     app.debug_step_once = true;
                 },
-                c.SDL_SCANCODE_RETURN => app.debug_step_enabled = !app.debug_step_enabled,
-                c.SDL_SCANCODE_LSHIFT => app.debug_show_vram = !app.debug_show_vram,
-                c.SDL_SCANCODE_P => app.debug_print = true,
+                c.SDL_SCANCODE_RETURN => if (event.key.down) {
+                    app.debug_step_enabled = !app.debug_step_enabled;
+                },
+                c.SDL_SCANCODE_LSHIFT => if (event.key.down) {
+                    app.debug_show_vram = !app.debug_show_vram;
+                },
+                c.SDL_SCANCODE_P => app.debug_print = event.key.down,
+                c.SDL_SCANCODE_F => app.debug_uncap_framerate = event.key.down,
                 else => {},
-            };
+            }
         },
         c.SDL_EVENT_GAMEPAD_ADDED => app.input.handle_event(event),
         c.SDL_EVENT_GAMEPAD_REMOVED => app.input.handle_event(event),
@@ -179,17 +200,28 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
+    const dt = time - app.time;
+    app.time = time;
+    app.time_accumulator += dt;
+
+    // rough NS per GB frame
+    const do_new_gb_frame = app.debug_uncap_framerate or app.time_accumulator >= 16742706;
+
+    // prevent lag spikes from getting the accumulator out of control
+    defer app.time_accumulator = @min(app.time_accumulator, 16742706 * 3);
 
     SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
     SDLEP(c.SDL_RenderClear(rd.renderer));
 
-    // NOTE: frame advance helper for debugging
-    if (!app.debug_step_enabled or app.debug_step_once) {
-        // 70224 t-cycles per screen refresh
-        // 4194304 t-cycles per second
-        // = 59.7275005696 FPS
-        // PC=0x100 reached at tick 23385028 with boot-dmg
+    // 70224 t-cycles per screen refresh
+    // 4194304 t-cycles per second
+    // = 59.7275005696 FPS
+    // = 0.0167427063 seconds per frame
+    // = 16742706.2988281 nanoseconds per frame
+    // PC=0x100 reached at tick 23385028 with boot-dmg
+    if (do_new_gb_frame and (!app.debug_step_enabled or app.debug_step_once)) {
         for (0..70224) |_| try app.gb_cpu.tick();
+        app.time_accumulator -|= 16742706;
     }
     app.debug_step_once = false;
 

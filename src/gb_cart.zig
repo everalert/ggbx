@@ -372,10 +372,6 @@ fn mbc5_read(c: *Cart, addr: u16) u8 {
             if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) break :blk 0xFF;
             const bank_addr = (@as(u16, c.data[MBC5_RAMB]) << 13) + (addr & 0x1FFF);
             break :blk c.ram[bank_addr];
-
-            //const bank_offset = (@as(u16, c.data[2]) << 13) * c.data[3];
-            //const banked_addr = bank_offset + (addr & 0x1FFF);
-            //break :blk c.ram[banked_addr];
         },
         else => unreachable,
     };
