@@ -16,6 +16,7 @@ const Cart = @import("gb_cart.zig");
 const Joypad = @import("gb_joypad.zig");
 
 const Video = @import("app_video.zig");
+const Audio = @import("app_audio.zig");
 const Input = @import("app_input.zig");
 
 const BOOT = @embedFile("boot-dmg");
@@ -25,11 +26,11 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-blargg-cpu-instrs-01");
 //const GAME = @embedFile("game-bully");
 // games
-const GAME = @embedFile("game-tetris");
+//const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");
 //const GAME = @embedFile("game-mario");
 //const GAME = @embedFile("game-drmario");
-//const GAME = @embedFile("game-zelda");
+const GAME = @embedFile("game-zelda");
 //const GAME = @embedFile("game-pokemon-yellow"); // type 1B: MBC5+RAM+BATTERY
 //const GAME = @embedFile("game-pokemon-silver"); // type 10: MBC3+RAM+BATTERY+RTC
 //const GAME = @embedFile("game-warioland2"); // type 13: MBC3+RAM+BATTERY
@@ -55,7 +56,7 @@ const Renderer = struct {
         var window: ?*c.SDL_Window = undefined;
         var renderer: ?*c.SDL_Renderer = undefined;
 
-        SDLE(c.SDL_SetHint(c.SDL_HINT_RENDER_VSYNC, "0")) catch {};
+        SDLE(c.SDL_SetHint(c.SDL_HINT_RENDER_VSYNC, "1")) catch {};
         try SDLE(c.SDL_CreateWindowAndRenderer("GGBX", WINDOW_W, WINDOW_H, 0, &window, &renderer));
         errdefer comptime unreachable;
 
@@ -75,15 +76,16 @@ const Renderer = struct {
     }
 };
 
-const App = struct {
+pub const App = struct {
     gpa: std.heap.DebugAllocator(.{}),
     alloc: std.mem.Allocator,
 
     rd: Renderer,
     input: Input,
+    audio: Audio,
 
     time: i64,
-    time_accumulator: i64,
+    time_dt: i64,
 
     gb_memory: Memory.StandardMemory,
     gb_cpu: Processor,
@@ -100,25 +102,18 @@ const App = struct {
     pub fn init(self: *App) void {
         c.SDL_SetMainReady();
         SDLEP(c.SDL_SetAppMetadata("GGBX", "0.0.0", "com.galeforce.ggbx"));
-        SDLEP(c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_GAMEPAD));
+        SDLEP(c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_AUDIO | c.SDL_INIT_GAMEPAD));
 
         self.gpa = .{};
         self.alloc = self.gpa.allocator();
 
-        // SDL VIDEO INIT
-
-        self.rd = Renderer.init(&MEM_VIDEO, &self.gb_memory.memory) catch |e|
-            panic("initializing RenderData failed: {t}", .{e});
-        self.input = .init(&self.gb_memory.memory);
-
         // APP
 
         self.time = 0;
-        self.time_accumulator = 0;
 
         self.gb_cart = .init_auto(GAME, &ERAM);
         self.gb_cpu = .init(&self.gb_memory.memory);
-        self.gb_apu = .init(&APU.NullVTable, &self.gb_memory.memory);
+        self.gb_apu = .init(&APU.VTable.NullVTable, &self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
         self.gb_memory = .init(
             &self.gb_cpu,
@@ -130,6 +125,13 @@ const App = struct {
             &WRAM,
             BOOT,
         );
+
+        // SDL VIDEO INIT
+
+        self.rd = Renderer.init(&MEM_VIDEO, &self.gb_memory.memory) catch |e|
+            panic("initializing RenderData failed: {t}", .{e});
+        self.audio = .init(self, &self.gb_memory.memory);
+        self.input = .init(&self.gb_memory.memory);
 
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
@@ -145,6 +147,60 @@ const App = struct {
 
     pub fn deinit(self: *App) void {
         self.rd.deinit(); // FIXME: don't like this alloc so much
+    }
+
+    // (32KiHz / gb_audio_frames_per_second(512)) * bits_per_channel(8) * channels(2)
+    const SilentAudioFrame = std.mem.zeroes([128]u8);
+
+    // TODO: worth sanity checking against total_amount?
+    // NOTE: audio used for timing of overall emulation, so (for now?) all the
+    //  tick pacing stuff lives here
+    // FIXME: confirm game boy audio frames are always the same length regardless
+    //  of manual DIV writing action, if sizing them against DIV
+    // FIXME: re-impl app.debug_uncap_framerate; non-functional since moving to
+    //  audio-synced timing
+    pub fn cb_audio_stream(
+        data: ?*anyopaque,
+        stream: ?*c.SDL_AudioStream,
+        addtl_amount: c_int,
+        _: c_int, // total_amount
+    ) callconv(.c) void {
+        const self: *App = @ptrCast(@alignCast(data.?));
+
+        var ignoring_vblank = false;
+        var ignoring_apu_tick = false;
+        var pushed: c_int = 0;
+
+        const should_start = (!self.debug_step_enabled or self.debug_step_once);
+        const should_stop_at_vblank = (self.debug_step_enabled and self.debug_step_once);
+
+        ignoring_vblank = self.rd.gb_video.ppu.mode == .VBlank;
+        while (pushed < addtl_amount) : (pushed += SilentAudioFrame.len) {
+            const should_continue =
+                !should_stop_at_vblank or ignoring_vblank or self.rd.gb_video.ppu.mode != .VBlank;
+
+            if (should_start and should_continue) {
+                defer {
+                    ignoring_vblank &= self.rd.gb_video.ppu.mode == .VBlank;
+                    if (!ignoring_vblank and self.rd.gb_video.ppu.mode == .VBlank)
+                        self.debug_step_once = false;
+                }
+
+                ignoring_apu_tick = self.gb_apu.IsFirstAudioFrameTick;
+                while (ignoring_apu_tick or !self.gb_apu.IsFirstAudioFrameTick) {
+                    defer ignoring_apu_tick &= self.gb_apu.IsFirstAudioFrameTick;
+                    // TODO: capture audio samples along the way
+                    self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
+                }
+
+                // TODO: push real audio samples to stream; this is only here to trick
+                //  SDL into progressing the timing
+                SDLEP(c.SDL_PutAudioStreamData(stream, &SilentAudioFrame, SilentAudioFrame.len));
+            } else {
+                // not ticking cpu, so not outputting sound
+                SDLEP(c.SDL_PutAudioStreamData(stream, &SilentAudioFrame, SilentAudioFrame.len));
+            }
+        }
     }
 };
 
@@ -204,30 +260,8 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
-    const dt = time - app.time;
+    app.time_dt = time - app.time;
     app.time = time;
-    app.time_accumulator += dt;
-
-    // rough NS per GB frame
-    const do_new_gb_frame = app.debug_uncap_framerate or app.time_accumulator >= 16742706;
-
-    // prevent lag spikes from getting the accumulator out of control
-    defer app.time_accumulator = @min(app.time_accumulator, 16742706 * 3);
-
-    SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
-    SDLEP(c.SDL_RenderClear(rd.renderer));
-
-    // 70224 t-cycles per screen refresh
-    // 4194304 t-cycles per second
-    // = 59.7275005696 FPS
-    // = 0.0167427063 seconds per frame
-    // = 16742706.2988281 nanoseconds per frame
-    // PC=0x100 reached at tick 23385028 with boot-dmg
-    if (do_new_gb_frame and (!app.debug_step_enabled or app.debug_step_once)) {
-        for (0..70224) |_| try app.gb_cpu.tick();
-        app.time_accumulator -|= 16742706;
-    }
-    app.debug_step_once = false;
 
     if (app.debug_print) {
         std.log.debug("debug_print", .{});
@@ -250,13 +284,21 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     }
     app.debug_print = false;
 
+    // audio callback ticks game boy and therefore may cause a write to the
+    // framebuffers, so we lock the stream here to prevent a race condition
+    SDLEP(c.SDL_LockAudioStream(app.audio.stream));
+    defer SDLEP(c.SDL_UnlockAudioStream(app.audio.stream));
+
+    SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
+    SDLEP(c.SDL_RenderClear(rd.renderer));
+    defer SDLEP(c.SDL_RenderPresent(rd.renderer));
+
     rd.gb_video.draw_screen(rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {
         rd.gb_video.draw_tiles(rd.renderer, 0, 0, 1);
         rd.gb_video.draw_tilemaps(rd.renderer, 0, 192, 1);
     }
 
-    SDLEP(c.SDL_RenderPresent(rd.renderer));
     return c.SDL_APP_CONTINUE;
 }
 
