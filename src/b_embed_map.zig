@@ -70,6 +70,10 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
     //    "game-zelda-r1",
     //    ".games/Zelda no Densetsu - Yume o Miru Shima (Japan) (Rev 1).gb",
     //}, // checksum: EA20B82A
+    //.{
+    //    "game-zelda-en",
+    //    ".games/Legend of Zelda, The - Link's Awakening (USA, Europe).gb",
+    //}, // checksum: 8CF27C90
     .{
         "game-pokemon-yellow",
         ".games/Pokemon - Yellow Version - Special Pikachu Edition (USA, Europe) (CGB+SGB Enhanced).gb",

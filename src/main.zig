@@ -150,7 +150,13 @@ pub const App = struct {
     }
 
     // (32KiHz / gb_audio_frames_per_second(512)) * bits_per_channel(8) * channels(2)
-    const SilentAudioFrame = std.mem.zeroes([128]u8);
+    // 128 t-cycles per sample
+    // 64 samples per audio frame per channel
+    const SilentAudioFrame: [128]u8 = blk: {
+        var samples: [128]u8 = undefined;
+        @memset(&samples, 0x80); // 128 is silent value for u8 audio sample
+        break :blk samples;
+    };
 
     // TODO: worth sanity checking against total_amount?
     // NOTE: audio used for timing of overall emulation, so (for now?) all the
@@ -174,6 +180,15 @@ pub const App = struct {
         const should_start = (!self.debug_step_enabled or self.debug_step_once);
         const should_stop_at_vblank = (self.debug_step_enabled and self.debug_step_once);
 
+        // TODO: move the audio output/accumulation-related stuff to app_audio,
+        //  so that all this has to do is call something like "emit_audio_buffer"
+        // FIXME: instead of tracking vblank every cycle, count vblanks in gb_ppu
+        //  and expose counter with info_vblank_count, then use that to know in
+        //  advance what to look for, so the check is reduced to (vblank==next_vblank)
+        // FIXME: also, apply this theme generally and remove the app-facing
+        //  callbacks from ppu; generally move to lockless/callback-less structure,
+        //  so that there is never any data access conflict between cpu tick, video
+        //  out and audio out
         ignoring_vblank = self.rd.gb_video.ppu.mode == .VBlank;
         while (pushed < addtl_amount) : (pushed += SilentAudioFrame.len) {
             const should_continue =
@@ -186,16 +201,29 @@ pub const App = struct {
                         self.debug_step_once = false;
                 }
 
+                var frame = std.mem.zeroes(@TypeOf(SilentAudioFrame));
+                var frame_i: usize = 0;
+                var sampleL: u32 = 0;
+                var sampleR: u32 = 0;
                 ignoring_apu_tick = self.gb_apu.IsFirstAudioFrameTick;
                 while (ignoring_apu_tick or !self.gb_apu.IsFirstAudioFrameTick) {
                     defer ignoring_apu_tick &= self.gb_apu.IsFirstAudioFrameTick;
-                    // TODO: capture audio samples along the way
                     self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
+                    const samples = self.gb_apu.sample(); // TODO: FIR filter?
+                    sampleL +|= samples.L;
+                    sampleR +|= samples.R;
+                    if (self.gb_cpu.ClockCycle % 128 == 0) { // 128 t-cycles per sample
+                        frame[frame_i + 0] = @truncate(sampleL / 128);
+                        frame[frame_i + 1] = @truncate(sampleR / 128);
+                        frame_i += 2;
+                        sampleL = 0;
+                        sampleR = 0;
+                    }
                 }
 
                 // TODO: push real audio samples to stream; this is only here to trick
                 //  SDL into progressing the timing
-                SDLEP(c.SDL_PutAudioStreamData(stream, &SilentAudioFrame, SilentAudioFrame.len));
+                SDLEP(c.SDL_PutAudioStreamData(stream, &frame, frame.len));
             } else {
                 // not ticking cpu, so not outputting sound
                 SDLEP(c.SDL_PutAudioStreamData(stream, &SilentAudioFrame, SilentAudioFrame.len));
@@ -284,14 +312,14 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     }
     app.debug_print = false;
 
+    SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
+    SDLEP(c.SDL_RenderClear(rd.renderer));
+    defer SDLEP(c.SDL_RenderPresent(rd.renderer));
+
     // audio callback ticks game boy and therefore may cause a write to the
     // framebuffers, so we lock the stream here to prevent a race condition
     SDLEP(c.SDL_LockAudioStream(app.audio.stream));
     defer SDLEP(c.SDL_UnlockAudioStream(app.audio.stream));
-
-    SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
-    SDLEP(c.SDL_RenderClear(rd.renderer));
-    defer SDLEP(c.SDL_RenderPresent(rd.renderer));
 
     rd.gb_video.draw_screen(rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {
