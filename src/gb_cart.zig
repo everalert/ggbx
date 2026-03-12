@@ -161,23 +161,19 @@ const MBC1_MODE = 3;
 
 fn mbc1_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
-        0x0000...0x3FFF => blk: {
-            const bank_offset = (@as(u21, c.data[MBC1_BANK2]) << 19) * c.data[MBC1_MODE];
-            break :blk c.rom[bank_offset + addr];
-        },
-        0x4000...0x7FFF => blk: {
-            const bank = (@as(u21, c.data[MBC1_BANK2]) << 5) | c.data[MBC1_BANK1];
-            const banked_addr = (bank << 14) | (addr & 0x3FFF);
-            break :blk c.rom[banked_addr];
-        },
-        0xA000...0xBFFF => blk: {
+        0x0000...0x3FFF,
+        => c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] * c.data[MBC1_MODE] + addr) % c.rom.len],
+        0x4000...0x7FFF,
+        => c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] + @as(u21, 0x4000) * c.data[MBC1_BANK1] + (addr & 0x3FFF)) % c.rom.len],
+        0xA000...0xBFFF,
+        => blk: {
             // TODO: no ram or disabled ram returns undefined values; decide whether
             //  there is a better value to return here than always 0xFF
             if (c.ram.len == 0 or c.data[MBC1_RAMG] != 0b1010) return 0xFF;
 
-            const bank_offset = (@as(u16, c.data[MBC1_BANK2]) << 13) * c.data[MBC1_MODE];
+            const bank_offset = @as(u16, 0x2000) * c.data[MBC1_BANK2] * c.data[MBC1_MODE];
             const banked_addr = bank_offset + (addr & 0x1FFF);
-            break :blk c.ram[banked_addr];
+            break :blk c.ram[banked_addr % c.ram.len];
         },
         else => unreachable,
     };
@@ -192,9 +188,9 @@ fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
         0xA000...0xBFFF => {
             if (c.ram.len == 0 or c.data[MBC1_RAMG] != 0b1010) return;
 
-            const bank_offset = (@as(u16, c.data[MBC1_BANK2]) << 13) * c.data[MBC1_MODE];
+            const bank_offset = @as(u16, 0x2000) * c.data[MBC1_BANK2] * c.data[MBC1_MODE];
             const banked_addr = bank_offset + (addr & 0x1FFF);
-            c.ram[banked_addr] = value;
+            c.ram[banked_addr % c.ram.len] = value;
         },
         else => unreachable,
     }
@@ -214,7 +210,7 @@ const MBC2_ROMB = 1;
 fn mbc2_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
         0x0000...0x3FFF => c.rom[addr],
-        0x4000...0x7FFF => c.rom[@as(usize, 0x4000) * c.data[MBC2_ROMB] + (addr & 0x3FFF)],
+        0x4000...0x7FFF => c.rom[(@as(usize, 0x4000) * c.data[MBC2_ROMB] + (addr & 0x3FFF)) % c.rom.len],
         0xA000...0xBFFF => {
             // TODO: disabled ram returns undefined values, and accessed ram is
             //  undefined in the upper bits; decide whether there is a better
@@ -300,13 +296,13 @@ fn mbc3_tick(c: *Cart) void {
 fn mbc3_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
         0x0000...0x3FFF => c.rom[addr],
-        0x4000...0x7FFF => c.rom[@as(usize, 0x4000) * c.data[MBC3_ROMB] + (addr & 0x3FFF)],
+        0x4000...0x7FFF => c.rom[(@as(usize, 0x4000) * c.data[MBC3_ROMB] + (addr & 0x3FFF)) % c.rom.len],
         0xA000...0xBFFF => blk: switch (c.data[MBC3_RAMB]) {
             0x00...0x03 => {
                 // TODO: no ram or disabled ram returns undefined values; decide
                 //  whether there is a better value to return here than always 0xFF
                 if (c.ram.len == 0 or c.data[MBC3_RAMG] != 0b1010) break :blk 0xFF;
-                break :blk c.ram[@as(usize, 0x2000) * c.data[MBC3_RAMB] + (addr & 0x1FFF)];
+                break :blk c.ram[(@as(usize, 0x2000) * c.data[MBC3_RAMB] + (addr & 0x1FFF)) % c.ram.len];
             },
             0x08...0x0C => break :blk c.data[0x10 + c.data[MBC3_RAMB]],
             else => 0xFF, // FIXME: confirm what happens when invalid value set
@@ -351,8 +347,6 @@ pub const MBC5 = MemoryBankController{
     .write = mbc5_write,
 };
 
-// FIXME: impl ram wrapping? (also for MBC1)
-
 const MBC5_RAMG = 0;
 const MBC5_ROMB0 = 1;
 const MBC5_ROMB1 = 2;
@@ -361,17 +355,14 @@ const MBC5_RAMB = 3;
 fn mbc5_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
         0x0000...0x3FFF => c.rom[addr],
-        0x4000...0x7FFF => blk: {
-            const bank = (@as(u22, c.data[MBC5_ROMB1]) << 8) | c.data[MBC5_ROMB0];
-            const bank_addr = (bank << 14) | (addr & 0x3FFF);
-            break :blk c.rom[bank_addr];
-        },
+        0x4000...0x7FFF,
+        => c.rom[(@as(u23, 0x400000) * c.data[MBC5_ROMB1] + @as(u23, 0x4000) * c.data[MBC5_ROMB0] + (addr & 0x3FFF)) % c.rom.len],
         0xA000...0xBFFF => blk: {
             // TODO: no ram or disabled ram returns undefined values; decide whether
             //  there is a better value to return here than always 0xFF
             if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) break :blk 0xFF;
-            const bank_addr = (@as(u16, c.data[MBC5_RAMB]) << 13) + (addr & 0x1FFF);
-            break :blk c.ram[bank_addr];
+            const bank_addr = @as(u16, 0x2000) * c.data[MBC5_RAMB] + (addr & 0x1FFF);
+            break :blk c.ram[bank_addr % c.ram.len];
         },
         else => unreachable,
     };
@@ -387,7 +378,7 @@ fn mbc5_write(c: *Cart, addr: u16, value: u8) void {
         0xA000...0xBFFF => {
             if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) return;
             const bank_addr = (@as(u16, c.data[MBC5_RAMB]) << 13) + (addr & 0x1FFF);
-            c.ram[bank_addr] = value;
+            c.ram[bank_addr % c.ram.len] = value;
         },
         else => unreachable,
     }

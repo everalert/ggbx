@@ -113,6 +113,10 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
     .{ "game-blargg-cpu-instrs-10", ".testing/suite/blargg/cpu_instrs/individual/10-bit ops.gb" },
     .{ "game-blargg-cpu-instrs-11", ".testing/suite/blargg/cpu_instrs/individual/11-op a,(hl).gb" },
     .{ "game-blargg-instr-timing", ".testing/suite/blargg/instr_timing/instr_timing.gb" },
+    .{ "game-mooneye-mbc1-bits-bank1", ".testing/suite/mooneye-test-suite/emulator-only/mbc1/bits_bank1.gb" },
+    .{ "game-mooneye-mbc1-bits-bank2", ".testing/suite/mooneye-test-suite/emulator-only/mbc1/bits_bank2.gb" },
+    .{ "game-mooneye-mbc1-bits-mode", ".testing/suite/mooneye-test-suite/emulator-only/mbc1/bits_mode.gb" },
+    .{ "game-mooneye-mbc1-bits-ramg", ".testing/suite/mooneye-test-suite/emulator-only/mbc1/bits_ramg.gb" },
     .{ "game-bully", ".testing/suite/bully/bully.gb" },
 };
 

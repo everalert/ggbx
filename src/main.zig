@@ -24,6 +24,7 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-dmg-acid2");
 //const GAME = @embedFile("game-blargg-cpu-instrs");
 //const GAME = @embedFile("game-blargg-cpu-instrs-01");
+//const GAME = @embedFile("game-mooneye-mbc1-bits-ramg");
 //const GAME = @embedFile("game-bully");
 // games
 //const GAME = @embedFile("game-tetris");
@@ -135,6 +136,7 @@ pub const App = struct {
 
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
+        // FIXME: enabling this crashes the emulator
         // skip boot sequence for now
         //while (self.gb_cpu.PC != 0x100) try self.gb_cpu.tick();
 
@@ -149,6 +151,9 @@ pub const App = struct {
         self.rd.deinit(); // FIXME: don't like this alloc so much
     }
 
+    // TODO: large array size, and dynamically pushing based on loop length, since
+    //  the number of samples until the next gb audio frame is not fixed due to
+    //  DIV timer stuff
     // (32KiHz / gb_audio_frames_per_second(512)) * bits_per_channel(8) * channels(2)
     // 128 t-cycles per sample
     // 64 samples per audio frame per channel
