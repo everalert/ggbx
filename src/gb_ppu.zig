@@ -57,7 +57,7 @@ fetch_discard: u8,
 frame_window_y: u8,
 frame_window_y_seen: bool,
 
-// reference information for users to track in lieu of inserting callbacks everywhere
+// reference information for users to track
 info_count_vblank: u64,
 info_count_hblank: u64,
 info_count_oam_search: u64,

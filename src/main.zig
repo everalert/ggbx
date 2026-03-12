@@ -181,8 +181,6 @@ pub const App = struct {
     ) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(data.?));
 
-        var ignoring_vblank = false;
-        var ignoring_apu_tick = false;
         var pushed: c_int = 0;
 
         const should_start = (!self.debug_step_enabled or self.debug_step_once);
@@ -190,25 +188,22 @@ pub const App = struct {
 
         // TODO: move the audio output/accumulation-related stuff to app_audio,
         //  so that all this has to do is call something like "emit_audio_buffer"
-        ignoring_vblank = self.rd.gb_video.ppu.mode == .VBlank;
+        const current_vblank = self.rd.gb_video.ppu.info_count_vblank;
         while (pushed < addtl_amount) : (pushed += SilentAudioFrame.len) {
             const should_continue =
-                !should_stop_at_vblank or ignoring_vblank or self.rd.gb_video.ppu.mode != .VBlank;
+                !should_stop_at_vblank or self.rd.gb_video.ppu.info_count_vblank <= current_vblank;
 
             if (should_start and should_continue) {
-                defer {
-                    ignoring_vblank &= self.rd.gb_video.ppu.mode == .VBlank;
-                    if (!ignoring_vblank and self.rd.gb_video.ppu.mode == .VBlank)
-                        self.debug_step_once = false;
-                }
+                defer if (self.rd.gb_video.ppu.info_count_vblank > current_vblank) {
+                    self.debug_step_once = false;
+                };
 
                 var frame = std.mem.zeroes(@TypeOf(SilentAudioFrame));
                 var frame_i: usize = 0;
                 var sampleL: u32 = 0;
                 var sampleR: u32 = 0;
-                ignoring_apu_tick = self.gb_apu.IsFirstAudioFrameTick;
-                while (ignoring_apu_tick or !self.gb_apu.IsFirstAudioFrameTick) {
-                    defer ignoring_apu_tick &= self.gb_apu.IsFirstAudioFrameTick;
+                const current_apu_frame = self.gb_apu.info_count_frame;
+                while (self.gb_apu.info_count_frame <= current_apu_frame) {
                     self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
                     const samples = self.gb_apu.sample(); // TODO: FIR filter?
                     sampleL +|= samples.L;

@@ -13,8 +13,6 @@ bus: BusIO,
 mem: *Memory,
 
 Timer: u3,
-IsFirstAudioFrameDIV: bool,
-IsFirstAudioFrameTick: bool, // for users to know when to sync with audio frames
 
 Control: MasterControl,
 VP1: VoicePulse,
@@ -23,22 +21,32 @@ VWv: VoiceWave,
 VNs: VoiceNoise,
 WaveRAM: [0x10]u8,
 
+// reference information for users to track
+info_count_frame: u64,
+info_frame_start_div: u8,
+
 const MASK_TRIGGER: u8 = 0x80;
 const MASK_LENGTH_ENABLE: u8 = 0x40;
 
 // L=length S=sweep E=envelope
-pub const FrameSequence = packed struct(u3) { L: u1, S: u1, E: u1 };
+pub const FrameSequence = packed struct(u3) {
+    L: u1,
+    S: u1,
+    E: u1,
 
-// TODO: remove? probably not necessary/potentially slower than just calculating
-pub const FrameSequencerLUT = [8]FrameSequence{
-    .{ .L = 1, .S = 0, .E = 0 },
-    .{ .L = 0, .S = 0, .E = 0 },
-    .{ .L = 1, .S = 1, .E = 0 },
-    .{ .L = 0, .S = 0, .E = 0 },
-    .{ .L = 1, .S = 0, .E = 0 },
-    .{ .L = 0, .S = 0, .E = 0 },
-    .{ .L = 1, .S = 1, .E = 0 },
-    .{ .L = 0, .S = 0, .E = 1 },
+    pub const none = std.mem.zeroes(FrameSequence);
+
+    // TODO: remove? probably not necessary/potentially slower than just calculating
+    pub const LUT = [8]FrameSequence{
+        .{ .L = 1, .S = 0, .E = 0 },
+        .{ .L = 0, .S = 0, .E = 0 },
+        .{ .L = 1, .S = 1, .E = 0 },
+        .{ .L = 0, .S = 0, .E = 0 },
+        .{ .L = 1, .S = 0, .E = 0 },
+        .{ .L = 0, .S = 0, .E = 0 },
+        .{ .L = 1, .S = 1, .E = 0 },
+        .{ .L = 0, .S = 0, .E = 1 },
+    };
 };
 
 pub fn init(vtbl: *const VTable, mem: *Memory) APU {
@@ -46,8 +54,6 @@ pub fn init(vtbl: *const VTable, mem: *Memory) APU {
         .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
         .mem = mem,
-        .IsFirstAudioFrameTick = true,
-        .IsFirstAudioFrameDIV = true,
         .Timer = 0,
         .Control = @bitCast(@as(u24, 0)),
         .VP1 = .init(true),
@@ -55,22 +61,21 @@ pub fn init(vtbl: *const VTable, mem: *Memory) APU {
         .VWv = @bitCast(@as(u40, 0)),
         .VNs = @bitCast(@as(u40, 0)),
         .WaveRAM = std.mem.zeroes([0x10]u8),
+        .info_count_frame = 0,
+        .info_frame_start_div = 0,
     };
 }
 
 pub fn tick(self: *APU) void {
     const div = self.mem.read(0xFF04);
-    self.IsFirstAudioFrameTick = false;
-    self.IsFirstAudioFrameDIV &= div % 2 == 0;
-
-    var fs = FrameSequence{ .L = 0, .S = 0, .E = 0 };
+    var fs: FrameSequence = .none;
 
     // 512Hz; TODO: should be 6 bits in double-speed mode (CGB)
-    if (!self.IsFirstAudioFrameDIV and self.mem.read(0xFF04) & 0b11111 == 0) {
+    if (div != self.info_frame_start_div and self.mem.read(0xFF04) & 0b11111 == 0) {
         self.Timer +%= 1;
-        self.IsFirstAudioFrameTick = true; // TODO: figure out good duration; for now, once every 8192 t-cycles
-        self.IsFirstAudioFrameDIV = true;
-        fs = FrameSequencerLUT[self.Timer];
+        self.info_frame_start_div = div;
+        self.info_count_frame += 1;
+        fs = FrameSequence.LUT[self.Timer];
     }
 
     self.VP1.tick(fs);
