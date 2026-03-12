@@ -13,10 +13,11 @@ const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
 
-vtbl: *const VTable,
 bus: BusIO,
 mem: *Memory,
 
+LCD: [2][0x1680]u8, // LCD "swapchain" to guarantee users always have a vblank frame available
+LCDi: u1,
 RAM: [0x2000]u8,
 R: [0x0C]u8,
 LCDC: FlagLCDC,
@@ -55,6 +56,13 @@ fetch_bg_shifted_tiles: u8,
 fetch_discard: u8,
 frame_window_y: u8,
 frame_window_y_seen: bool,
+
+// reference information for users to track in lieu of inserting callbacks everywhere
+info_count_vblank: u64,
+info_count_hblank: u64,
+info_count_oam_search: u64,
+info_count_pixel_transfer: u64,
+info_count_put_pixel: u64,
 
 //pub const R_LCDC = 0;
 //pub const R_STAT = 1;
@@ -201,33 +209,15 @@ fn stat_write(self: *PPU, value: u8) void {
     self.STAT = @bitCast(value & 0b01111000);
 }
 
-pub const VTable = struct {
-    put_pixel: *const fn (ppu: *PPU, x: u8, y: u8, rgb: u24) void,
-    cb_hblank: *const fn (ppu: *PPU) void,
-    cb_vblank: *const fn (ppu: *PPU) void,
-    cb_pixel_transfer: *const fn (ppu: *PPU) void,
-    cb_oam_search: *const fn (ppu: *PPU) void,
-
-    pub const NullVtbl: VTable = .{
-        .put_pixel = null_put_pixel,
-        .cb_hblank = null_cb,
-        .cb_vblank = null_cb,
-        .cb_pixel_transfer = null_cb,
-        .cb_oam_search = null_cb,
-    };
-
-    pub fn null_cb(_: *PPU) void {}
-    pub fn null_put_pixel(_: *PPU, _: u8, _: u8, _: u24) void {}
-};
-
 //------------------------------------------------------------------------------
 
-pub fn init(vtbl: *const VTable, mem: *Memory) PPU {
+pub fn init(mem: *Memory) PPU {
     return PPU{
-        .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
         .mem = mem,
         .R = std.mem.zeroes([0xC]u8),
+        .LCD = std.mem.zeroes([2][0x1680]u8),
+        .LCDi = 0,
         .RAM = std.mem.zeroes([0x2000]u8),
         .LCDC = .init,
         .STAT = .init,
@@ -261,6 +251,11 @@ pub fn init(vtbl: *const VTable, mem: *Memory) PPU {
         .fetch_ob_oam_current_discard = 0,
         .frame_window_y = 0,
         .frame_window_y_seen = false,
+        .info_count_vblank = 0,
+        .info_count_hblank = 0,
+        .info_count_oam_search = 0,
+        .info_count_pixel_transfer = 0,
+        .info_count_put_pixel = 0,
     };
 }
 
@@ -325,6 +320,8 @@ pub fn tick(self: *PPU) void {
 }
 
 fn line_transition_oam_search(self: *PPU) Mode {
+    self.info_count_oam_search += 1;
+
     // WY=LY condition only checked each line at start of OAM search
     self.frame_window_y_seen |= self.R[R_LY] == self.R[R_WY];
 
@@ -335,12 +332,13 @@ fn line_transition_oam_search(self: *PPU) Mode {
     //self.fetch_ob_oam_current_index = 0;
     //self.fetch_ob_oam_current_discard = 0;
 
-    self.vtbl.cb_oam_search(self);
     return .OAMSearch;
 }
 
 fn line_transition_pixel_transfer(self: *PPU) Mode {
     assert(self.hclock == 80);
+    self.info_count_pixel_transfer += 1;
+
     self.fetch_bg_reset(.background);
     self.fetch_bg_shifted_tiles = 0;
     self.fetch_ob_fifo.reset();
@@ -350,21 +348,23 @@ fn line_transition_pixel_transfer(self: *PPU) Mode {
     self.fetch_discard = self.R[R_SCX] % 8;
     self.LX = 0;
     std.mem.sort(Object, self.fetch_ob_oam_data[0..self.fetch_ob_oam_data_count], {}, Object.lessThan);
-    self.vtbl.cb_pixel_transfer(self);
     return .PixelTransfer;
 }
 
 fn line_transition_hblank(self: *PPU) Mode {
     assert(self.hclock >= 252);
     assert(self.hclock < 370);
+    self.info_count_hblank += 1;
+
     if (self.fetch_bg_fifo_mode == .window) self.frame_window_y += 1;
-    self.vtbl.cb_hblank(self);
     return .HBlank;
 }
 
 fn line_transition_vblank(self: *PPU) Mode {
+    self.info_count_vblank += 1;
+    self.LCDi +%= 1;
+
     self.mem.send_irq_vblank();
-    self.vtbl.cb_vblank(self);
     return .VBlank;
 }
 
@@ -392,7 +392,9 @@ fn fifo_push(self: *PPU) void {
         (ob.Attr.BWPriority and self.LCDC.BWEnable and pi_bg > 0);
 
     const ci = if (use_bg) ci_bg else ci_ob;
-    self.vtbl.put_pixel(self, self.LX, self.R[R_LY], COLOR_MAP[ci]);
+    const lcd_i = @as(usize, self.R[R_LY]) * 160 + self.LX;
+    std.mem.writePackedIntNative(u2, &self.LCD[self.LCDi], lcd_i * 2, ci);
+    self.info_count_put_pixel += 1;
 
     self.LX += 1;
     self.fetch_shifter_x += 1;

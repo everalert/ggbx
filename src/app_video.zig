@@ -21,6 +21,10 @@ texture_vram_maps: *c.SDL_Texture,
 framebuffer_screen: []u8,
 framebuffer_vram_tiles: []u8,
 framebuffer_vram_maps: []u8,
+/// raw LCD data, to be copied immediately before rendering to avoid race conditions
+copybuffer_screen: [0x1680]u8,
+copybuffer_screen_dirty: bool,
+rendered_vbuffer: u64,
 
 const PIXELFORMAT = c.SDL_PIXELFORMAT_RGBA8888;
 
@@ -50,17 +54,36 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
     SDLEP(c.SDL_SetTextureScaleMode(maps, c.SDL_SCALEMODE_PIXELART));
 
     return Video{
-        .ppu = .init(&PPUVTable, memory),
+        .ppu = .init(memory),
         .texture_screen = screen,
         .texture_vram_tiles = tiles,
         .texture_vram_maps = maps,
         .framebuffer_screen = buffer[OFF_FRAMEBUFFER_SCREEN..END_FRAMEBUFFER_SCREEN],
         .framebuffer_vram_tiles = buffer[OFF_FRAMEBUFFER_VRAM_TILES..END_FRAMEBUFFER_VRAM_TILES],
         .framebuffer_vram_maps = buffer[OFF_FRAMEBUFFER_VRAM_MAPS..END_FRAMEBUFFER_VRAM_MAPS],
+        .copybuffer_screen = std.mem.zeroes([0x1680]u8),
+        .copybuffer_screen_dirty = false,
+        .rendered_vbuffer = 0,
     };
 }
 
-pub fn draw_screen(self: *const Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {
+// TODO: possibly remove this step and do all the update_screen work in here
+//  directly; limiting the blocking time to a memcpy didn't seem to have the
+//  expected effect on debug perf, so maybe the memcpy is just unnecessary work
+// TODO: copy data for tiles and tilemaps; being lax about it for now since it
+//  was never doing operations during CPU ticks to begin with
+/// acquire data before doing rendering operations. access to PPU should be blocked
+/// when calling this function (generally, indirectly via blocking CPU ticks)
+pub fn copy_buffers(self: *Video) void {
+    if (self.ppu.info_count_vblank <= self.rendered_vbuffer) return;
+    self.rendered_vbuffer = self.ppu.info_count_vblank;
+
+    @memcpy(&self.copybuffer_screen, &self.ppu.LCD[self.ppu.LCDi -% 1]); // copy prev swapchain buffer
+    self.copybuffer_screen_dirty = true;
+}
+
+pub fn draw_screen(self: *Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {
+    self.update_screen();
     draw(r, self.texture_screen, x, y, s);
 }
 
@@ -74,6 +97,19 @@ pub fn draw_tiles(self: *const Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32
 pub fn draw_tilemaps(self: *const Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {
     self.update_tilemaps();
     draw(r, self.texture_vram_maps, x, y, s);
+}
+
+pub fn update_screen(self: *Video) void {
+    if (!self.copybuffer_screen_dirty) return;
+    self.copybuffer_screen_dirty = false;
+
+    for (0..160 * 144) |pi| {
+        const ci = std.mem.readPackedIntNative(u2, &self.copybuffer_screen, pi * 2);
+        std.mem.bytesAsSlice(u32, self.framebuffer_screen)[pi] =
+            (@as(u32, PPU.COLOR_MAP[ci]) << 8) | 0x000000FF;
+    }
+
+    framebuffer_to_texture(self.framebuffer_screen, self.texture_screen);
 }
 
 // FIXME: assumes default ppu mode/settings; account for ppu tilemap config
@@ -123,7 +159,7 @@ pub fn update_tilemaps(self: *const Video) void {
     framebuffer_to_texture(self.framebuffer_vram_maps, self.texture_vram_maps);
 }
 
-inline fn draw(r: *c.SDL_Renderer, t: *c.SDL_Texture, x: f32, y: f32, s: f32) void {
+fn draw(r: *c.SDL_Renderer, t: *c.SDL_Texture, x: f32, y: f32, s: f32) void {
     SDLEP(c.SDL_SetRenderDrawColor(r, 0xFF, 0xFF, 0xFF, 0xFF));
     SDLEP(c.SDL_RenderTexture(r, t, null, &.{
         .x = x,
@@ -133,7 +169,7 @@ inline fn draw(r: *c.SDL_Renderer, t: *c.SDL_Texture, x: f32, y: f32, s: f32) vo
     }));
 }
 
-inline fn framebuffer_to_texture(fb: []u8, t: *c.SDL_Texture) void {
+fn framebuffer_to_texture(fb: []u8, t: *c.SDL_Texture) void {
     var pixels: [*]u32 = undefined;
     var pitch: c_int = undefined; // in bytes, not values
     if (c.SDL_LockTexture(t, null, @ptrCast(&pixels), &pitch)) {
@@ -141,26 +177,4 @@ inline fn framebuffer_to_texture(fb: []u8, t: *c.SDL_Texture) void {
         const buf = std.mem.bytesAsSlice(u32, fb);
         for (0..@as(u32, @bitCast(t.w * t.h))) |i| pixels[i] = buf[i];
     }
-}
-
-//------------------------------------------------------------------------------
-// INTERFACE
-
-const PPUVTable = PPU.VTable{
-    .put_pixel = ppu_put_pixel,
-    .cb_vblank = ppu_cb_vblank,
-    .cb_hblank = PPU.VTable.null_cb,
-    .cb_oam_search = PPU.VTable.null_cb,
-    .cb_pixel_transfer = PPU.VTable.null_cb,
-};
-
-fn ppu_put_pixel(ppu: *PPU, x: u8, y: u8, rgb: u24) void {
-    const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
-    const i = (@as(u16, y) * 160 + x);
-    std.mem.bytesAsSlice(u32, self.framebuffer_screen)[i] = (@as(u32, rgb) << 8) | 0x000000FF;
-}
-
-fn ppu_cb_vblank(ppu: *PPU) void {
-    const self: *Video = @alignCast(@fieldParentPtr("ppu", ppu));
-    framebuffer_to_texture(self.framebuffer_screen, self.texture_screen);
 }

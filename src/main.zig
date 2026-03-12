@@ -161,6 +161,9 @@ pub const App = struct {
     // TODO: worth sanity checking against total_amount?
     // NOTE: audio used for timing of overall emulation, so (for now?) all the
     //  tick pacing stuff lives here
+    // NOTE: this callback assumes there will be no competing SDL API usage
+    //  that may cause a segfault (such as renderer ops); any actions that may
+    //  do so should lock the audio stream to prevent this callback running
     // FIXME: confirm game boy audio frames are always the same length regardless
     //  of manual DIV writing action, if sizing them against DIV
     // FIXME: re-impl app.debug_uncap_framerate; non-functional since moving to
@@ -182,13 +185,6 @@ pub const App = struct {
 
         // TODO: move the audio output/accumulation-related stuff to app_audio,
         //  so that all this has to do is call something like "emit_audio_buffer"
-        // FIXME: instead of tracking vblank every cycle, count vblanks in gb_ppu
-        //  and expose counter with info_vblank_count, then use that to know in
-        //  advance what to look for, so the check is reduced to (vblank==next_vblank)
-        // FIXME: also, apply this theme generally and remove the app-facing
-        //  callbacks from ppu; generally move to lockless/callback-less structure,
-        //  so that there is never any data access conflict between cpu tick, video
-        //  out and audio out
         ignoring_vblank = self.rd.gb_video.ppu.mode == .VBlank;
         while (pushed < addtl_amount) : (pushed += SilentAudioFrame.len) {
             const should_continue =
@@ -316,10 +312,15 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     SDLEP(c.SDL_RenderClear(rd.renderer));
     defer SDLEP(c.SDL_RenderPresent(rd.renderer));
 
-    // audio callback ticks game boy and therefore may cause a write to the
-    // framebuffers, so we lock the stream here to prevent a race condition
-    SDLEP(c.SDL_LockAudioStream(app.audio.stream));
-    defer SDLEP(c.SDL_UnlockAudioStream(app.audio.stream));
+    // TODO: blocking here at all causes huge lag in debug builds that stops the
+    //  rendering for up to seconds at a time, even for trivially short tasks such
+    //  as a ~5KiB memcpy. for this reason the emu core api is changed to a
+    //  lockless and callback-less approach, but in theory blocking could be used
+    //  to guarantee rendering at exactly vblank or such, so doing this in a way
+    //  that doesn't stall still needs to be investigated
+    //SDLEP(c.SDL_LockAudioStream(app.audio.stream));
+    //defer SDLEP(c.SDL_UnlockAudioStream(app.audio.stream));
+    app.rd.gb_video.copy_buffers();
 
     rd.gb_video.draw_screen(rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {
