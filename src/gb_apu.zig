@@ -59,7 +59,7 @@ pub fn init(vtbl: *const VTable, mem: *Memory) APU {
         .VP1 = .init(true),
         .VP2 = .init(false),
         .VWv = .init(),
-        .VNs = @bitCast(@as(u40, 0)),
+        .VNs = .init(),
         .info_count_frame = 0,
         .info_frame_start_div = 0,
     };
@@ -85,6 +85,7 @@ pub fn tick(self: *APU) void {
     self.VP1.tick(fs);
     self.VP2.tick(fs);
     self.VWv.tick(fs);
+    self.VNs.tick(fs);
 }
 
 pub fn sample(self: *APU) struct { L: u8, R: u8 } {
@@ -92,6 +93,7 @@ pub fn sample(self: *APU) struct { L: u8, R: u8 } {
     s += self.VP1.sample();
     s += self.VP2.sample();
     s += self.VWv.sample();
+    s += self.VNs.sample();
     return .{ .L = s, .R = s };
 }
 
@@ -150,7 +152,7 @@ pub const VoicePulse = struct {
         //self.Sweep.trigger();
     }
 
-    pub fn sample(self: *VoicePulse) u8 {
+    pub fn sample(self: *VoicePulse) u4 {
         if (!self.Enable) return 0;
 
         // 15/255 is plenty loud, so just not bothering with remapping and handling
@@ -197,7 +199,7 @@ pub const VoiceWave = struct {
     Enable: bool,
     Trigger: bool, // FIXME: remove, no need to store?
     // FIXME: "connect" DACEnable to actual DAC? apparently DAC enable is always
-    //  (NRx2 & 0xF8 != 0), but this bool is actually in NR30, not sure how it works here
+    //  (NRx2 & 0xF8), but for wave channel only it is controlled by this bool (NR30 & 0x80)
     DACEnable: bool,
     BufferedSample: u4,
     VolumeShift: u2,
@@ -236,7 +238,7 @@ pub const VoiceWave = struct {
         self.Length.trigger();
     }
 
-    pub fn sample(self: *VoiceWave) u8 {
+    pub fn sample(self: *VoiceWave) u4 {
         if (!self.Enable or !self.DACEnable or self.VolumeShift == 0) return 0;
 
         return self.BufferedSample >> (self.VolumeShift - 1);
@@ -260,6 +262,82 @@ pub const VoiceWave = struct {
             3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
             4 => {
                 self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
+                self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
+                self.Trigger = value & MASK_TRIGGER > 0;
+                if (self.Trigger) self.trigger();
+            },
+            else => unreachable,
+        }
+    }
+};
+
+// FIXME: for some reason this channel never activates (checked in zelda and
+//  yellow), so cannot verify the output or timing is good, but the LFSR itself
+//  should be correct. could be a problem elsewhere like the blargg roms not
+//  getting past boot; check over this periodically after passing more test roms.
+pub const VoiceNoise = struct {
+    Enable: bool,
+    Trigger: bool, // FIXME: remove? this is not actually read from (i think), even internally
+    Volume: u4,
+    Length: Length(6),
+    Envelope: Envelope,
+    LFSR: LFSR,
+
+    pub fn init() VoiceNoise {
+        return VoiceNoise{
+            .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
+            .Trigger = false,
+            .Volume = 0,
+            .Length = .init,
+            .Envelope = .init,
+            .LFSR = .init,
+        };
+    }
+
+    // t-cycles; should be DIV-APU cycles, need to fix Period and LFSR
+    pub fn tick(self: *VoiceNoise, fs: FrameSequence) void {
+        self.LFSR.tick();
+        self.Length.tick(fs, &self.Enable);
+        self.Envelope.tick(fs, &self.Volume);
+    }
+
+    fn trigger(self: *VoiceNoise) void {
+        // FIXME: check whether Enable should not be set if DAC is off, or if DAC
+        //  is just an override and they don't care about each other
+        self.Enable = true;
+        self.Length.trigger();
+        self.Envelope.trigger(&self.Volume);
+        self.LFSR.trigger();
+    }
+
+    pub fn sample(self: *VoiceNoise) u4 {
+        if (!self.Enable) return 0;
+
+        // 15/255 is plenty loud, so just not bothering with remapping and handling
+        // overflows and all that; possibly add volume at app-level if needed
+        return self.Volume * @as(u1, @truncate(self.LFSR.Shifter));
+    }
+
+    // FIXME: confirm whether write-only bits should be read as 1s or 0s
+    pub fn read(self: *VoiceNoise, index: u16) u8 {
+        return switch (index) {
+            0 => 0xFF, // nothing in NR40
+            1 => (@as(u8, self.DutyCycle) << 6) | 0x3F, // length timer write-only
+            2 => self.Envelope.read(),
+            3 => self.LFSR.read(),
+            4 => 0xBF | (@as(u8, 0x40) * @intFromBool(self.Length.Enable)), // trigger write-only
+            else => unreachable,
+        };
+    }
+
+    pub fn write(self: *VoiceNoise, index: u16, value: u8) void {
+        switch (index) {
+            0 => {}, // nothing in NR40
+            // TODO: turn DAC off if NR12 bits 3-7 all 0 on write
+            1 => self.Length.update_length(@truncate(value)),
+            2 => self.Envelope.write(value),
+            3 => self.LFSR.write(value),
+            4 => {
                 self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
                 self.Trigger = value & MASK_TRIGGER > 0;
                 if (self.Trigger) self.trigger();
@@ -426,22 +504,106 @@ pub fn Period(phase_bits: u16) type {
     };
 }
 
-// NOTE: clock notes may be wrong, but leaving here for reference on numbers
-// LFSR clocked at anywhere from 2^19Hz to ~4.5Hz, with 0Hz cases possible
-pub const VoiceNoise = packed struct(u40) {
-    ___1: u8, // 0x00
-    LengthTimer: u6, // 0x01
-    ___2: u2,
-    VolumeSweepPace: u3, // 0x02
-    VolumeEnvelopeDirection: u1,
-    InitialVolume: u4,
-    ClockDivider: u3, // 0x03
-    LFSRWidth: u1,
-    ClockShift: u4,
-    ___3: u6, // 0x04
-    ControlLengthEnable: bool,
-    ControlTrigger: bool,
+pub const LFSR = struct {
+    Shifter: u16,
+    Timer: usize,
+    R: packed struct(u8) {
+        Shift: u4,
+        Width: u1, // 0=15bit 1=7bit
+        Divider: u3,
+    },
+
+    pub const init = LFSR{ .Shifter = 0, .Timer = 0x80000, .R = @bitCast(@as(u8, 0)) };
+
+    // FIXME: impl in terms of DIV-APU cycles? maybe not possible since smallest
+    //  t-cycle period seems to be 8
+    pub fn tick(self: *LFSR) void {
+        self.Timer -|= 1;
+        if (self.Timer == 0) {
+            self.shift();
+            self.reset_timer();
+        }
+    }
+
+    pub fn trigger(self: *LFSR) void {
+        self.Shifter = 0;
+    }
+
+    pub fn shift(self: *LFSR) void {
+        const next = @as(u1, @truncate((self.Shifter >> 1) ^ self.Shifter));
+        const mask = @as(u16, 0x8000) + @as(u16, 0x0080) * self.R.Width;
+        self.Shifter >>= 1;
+        self.Shifter = (self.Shifter & ~mask) | (mask * ~next);
+    }
+
+    pub fn reset_timer(self: *LFSR) void {
+        self.Timer = @as(usize, 0x100000) /
+            (@as(usize, self.R.Divider) + 1) /
+            ((@as(usize, self.R.Shift) + 1) << 1);
+    }
+
+    pub fn read(self: *const LFSR) u8 {
+        return @bitCast(self.R);
+    }
+
+    pub fn write(self: *LFSR, value: u8) void {
+        self.R = @bitCast(value);
+    }
 };
+
+test "LFSR 7-bit sequence" {
+    const sequence7 = [60]u16{
+        0b1000000010000000, 0b1100000011000000, 0b1110000011100000, 0b1111000011110000,
+        0b1111100011111000, 0b1111110011111100, 0b1111111011111110, 0b0111111101111111,
+        0b1011111110111111, 0b1101111111011111, 0b1110111111101111, 0b1111011111110111,
+        0b1111101111111011, 0b1111110111111101, 0b0111111001111110, 0b0011111100111111,
+        0b1001111110011111, 0b1100111111001111, 0b1110011111100111, 0b1111001111110011,
+        0b1111100111111001, 0b0111110001111100, 0b1011111010111110, 0b0101111101011111,
+        0b1010111110101111, 0b1101011111010111, 0b1110101111101011, 0b1111010111110101,
+        0b0111101001111010, 0b0011110100111101, 0b0001111000011110, 0b0000111100001111,
+        0b1000011110000111, 0b1100001111000011, 0b1110000111100001, 0b0111000001110000,
+        0b1011100010111000, 0b1101110011011100, 0b1110111011101110, 0b0111011101110111,
+        0b1011101110111011, 0b1101110111011101, 0b0110111001101110, 0b0011011100110111,
+        0b1001101110011011, 0b1100110111001101, 0b0110011001100110, 0b0011001100110011,
+        0b1001100110011001, 0b0100110001001100, 0b1010011010100110, 0b0101001101010011,
+        0b1010100110101001, 0b0101010001010100, 0b1010101010101010, 0b0101010101010101,
+        0b0010101000101010, 0b0001010100010101, 0b0000101000001010, 0b0000010100000101,
+    };
+
+    var lfsr: LFSR = .init;
+    lfsr.R.Width = 1;
+    for (sequence7) |expected| {
+        lfsr.shift();
+        try std.testing.expectEqual(lfsr.Shifter, expected);
+    }
+}
+
+test "LFSR 15-bit sequence" {
+    const sequence15 = [60]u16{
+        0b1000000000000000, 0b1100000000000000, 0b1110000000000000, 0b1111000000000000,
+        0b1111100000000000, 0b1111110000000000, 0b1111111000000000, 0b1111111100000000,
+        0b1111111110000000, 0b1111111111000000, 0b1111111111100000, 0b1111111111110000,
+        0b1111111111111000, 0b1111111111111100, 0b1111111111111110, 0b0111111111111111,
+        0b1011111111111111, 0b1101111111111111, 0b1110111111111111, 0b1111011111111111,
+        0b1111101111111111, 0b1111110111111111, 0b1111111011111111, 0b1111111101111111,
+        0b1111111110111111, 0b1111111111011111, 0b1111111111101111, 0b1111111111110111,
+        0b1111111111111011, 0b1111111111111101, 0b0111111111111110, 0b0011111111111111,
+        0b1001111111111111, 0b1100111111111111, 0b1110011111111111, 0b1111001111111111,
+        0b1111100111111111, 0b1111110011111111, 0b1111111001111111, 0b1111111100111111,
+        0b1111111110011111, 0b1111111111001111, 0b1111111111100111, 0b1111111111110011,
+        0b1111111111111001, 0b0111111111111100, 0b1011111111111110, 0b0101111111111111,
+        0b1010111111111111, 0b1101011111111111, 0b1110101111111111, 0b1111010111111111,
+        0b1111101011111111, 0b1111110101111111, 0b1111111010111111, 0b1111111101011111,
+        0b1111111110101111, 0b1111111111010111, 0b1111111111101011, 0b1111111111110101,
+    };
+
+    var lfsr: LFSR = .init;
+    lfsr.R.Width = 0;
+    for (sequence15) |expected| {
+        lfsr.shift();
+        try std.testing.expectEqual(lfsr.Shifter, expected);
+    }
+}
 
 pub const MasterControl = packed struct(u24) {
     VolumeRt: Volume,
@@ -452,6 +614,7 @@ pub const MasterControl = packed struct(u24) {
     ___1: u3,
     AudioEnable: bool,
 
+    // NOTE: VIN in this case is the direct-line audio coming from cartridge
     pub const Volume = packed struct(u4) {
         Volume: u3, // 0..7 maps to (1..8)/8
         VIN: bool, // voltage in, i.e. "actually hooked up/not muted"
