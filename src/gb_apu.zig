@@ -19,7 +19,6 @@ VP1: VoicePulse,
 VP2: VoicePulse,
 VWv: VoiceWave,
 VNs: VoiceNoise,
-WaveRAM: [0x10]u8,
 
 // reference information for users to track
 info_count_frame: u64,
@@ -27,6 +26,7 @@ info_frame_start_div: u8,
 
 const MASK_TRIGGER: u8 = 0x80;
 const MASK_LENGTH_ENABLE: u8 = 0x40;
+const MASK_DAC_ENABLE: u8 = 0x80;
 
 // L=length S=sweep E=envelope
 pub const FrameSequence = packed struct(u3) {
@@ -58,9 +58,8 @@ pub fn init(vtbl: *const VTable, mem: *Memory) APU {
         .Control = @bitCast(@as(u24, 0)),
         .VP1 = .init(true),
         .VP2 = .init(false),
-        .VWv = @bitCast(@as(u40, 0)),
+        .VWv = .init(),
         .VNs = @bitCast(@as(u40, 0)),
-        .WaveRAM = std.mem.zeroes([0x10]u8),
         .info_count_frame = 0,
         .info_frame_start_div = 0,
     };
@@ -80,12 +79,14 @@ pub fn tick(self: *APU) void {
 
     self.VP1.tick(fs);
     self.VP2.tick(fs);
+    self.VWv.tick(fs);
 }
 
 pub fn sample(self: *APU) struct { L: u8, R: u8 } {
     var s: u8 = 0x80; // silence point is at 128 for u8 sound sample
     s += self.VP1.sample();
     s -= self.VP2.sample();
+    s += self.VWv.sample();
     return .{ .L = s, .R = s };
 }
 
@@ -101,7 +102,7 @@ pub const VoicePulse = struct {
     Volume: u4,
     Frequency: u11,
     Sweep: Sweep,
-    Length: Length,
+    Length: Length(6),
     Envelope: Envelope,
     PeriodTimer: usize,
     Phase: u3, // duty cycle step
@@ -200,6 +201,95 @@ pub const VoicePulse = struct {
     }
 };
 
+// NOTE: clock notes may be wrong, but leaving here for reference on numbers
+// clocked at 2^21Hz (2 t-cycles), sample rate can be anywhere from 2^21Hz to 1024Hz
+pub const VoiceWave = struct {
+    Enable: bool,
+    Trigger: bool, // FIXME: remove, no need to store?
+    DACEnable: bool, // FIXME: connect to actual DAC?
+    VolumeShift: u2,
+    Frequency: u11,
+    PeriodTimer: usize,
+    Phase: u5, // wave ram step
+    Length: Length(8),
+    RAM: [0x10]u8,
+
+    pub fn init() VoiceWave {
+        return VoiceWave{
+            .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
+            .Trigger = false,
+            .DACEnable = true, // FIXME: confirm whether DAC initially enabled or disabled
+            .VolumeShift = 0,
+            .Frequency = 0,
+            .PeriodTimer = 4 * 2048,
+            .Phase = 0,
+            .Length = .init,
+            .RAM = std.mem.zeroes([0x10]u8),
+        };
+    }
+
+    // t-cycles
+    pub fn tick(self: *VoiceWave, fs: FrameSequence) void {
+        // NOTE: not sure yet how intertwined Frequency will be with sweep/duty
+        //  compared to in other channels, so leaving this unabstracted for now
+        self.PeriodTimer -|= 1;
+        if (self.PeriodTimer == 0) {
+            self.Phase +%= 1;
+            self.reset_frequency_timer();
+        }
+
+        self.Length.tick(fs, &self.Enable);
+    }
+
+    fn trigger(self: *VoiceWave) void {
+        // FIXME: check whether Enable should not be set if DAC is off, or if DAC
+        //  is just an override and they don't care about each other
+        self.Enable = true;
+        self.Phase = 0; // wave ram position
+        self.reset_frequency_timer();
+        self.Length.trigger();
+    }
+
+    pub fn sample(self: *VoiceWave) u8 {
+        if (!self.Enable or !self.DACEnable or self.VolumeShift == 0) return 0;
+
+        // upper nibble first, so s2->s1 bit order
+        const s = self.RAM[self.Phase / 2];
+        const v: u4 = if (self.Phase % 2 == 0) @truncate(s >> 4) else @truncate(s);
+        return v >> (self.VolumeShift - 1);
+    }
+
+    fn reset_frequency_timer(self: *VoiceWave) void {
+        self.PeriodTimer = 4 * (@as(usize, 2048) - self.Frequency);
+    }
+
+    pub fn read(self: *VoiceWave, index: u16) u8 {
+        return switch (index) {
+            0 => 0x7F | (@as(u8, @intFromBool(self.DACEnable)) << 7),
+            2 => 0x9F | (@as(u8, self.VolumeShift) << 5),
+            1, 3 => 0xFF, // length timer and frequency write-only
+            4 => 0xBF | (@as(u8, 0x40) * @intFromBool(self.Length.Enable)), // trigger and frequency write-only
+            else => unreachable,
+        };
+    }
+
+    pub fn write(self: *VoiceWave, index: u16, value: u8) void {
+        switch (index) {
+            0 => self.DACEnable = value & MASK_DAC_ENABLE > 0,
+            2 => self.VolumeShift = @truncate(value >> 5),
+            1 => self.Length.update_length(value),
+            3 => self.Frequency = (self.Frequency & 0x700) | value,
+            4 => {
+                self.Frequency = (self.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
+                self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
+                self.Trigger = value & MASK_TRIGGER > 0;
+                if (self.Trigger) self.trigger();
+            },
+            else => unreachable,
+        }
+    }
+};
+
 /// NR10
 pub const Sweep = struct {
     R: packed struct(u8) {
@@ -254,33 +344,38 @@ pub const Sweep = struct {
 };
 
 /// NRx1(5:0), NRx4(6)
-pub const Length = struct {
-    Timer: usize,
-    Duration: u6,
-    Enable: bool,
+pub fn Length(bits: u16) type {
+    const T = std.meta.Int(.unsigned, bits);
+    return struct {
+        const LengthT = @This();
 
-    pub const init = std.mem.zeroes(Length);
+        Timer: usize,
+        Duration: T,
+        Enable: bool,
 
-    pub fn tick(self: *Length, fs: FrameSequence, ch_enable: *bool) void {
-        if (fs.L > 0 and self.Enable and self.Timer > 0) {
-            self.Timer -= 1;
-            if (self.Timer == 0) ch_enable.* = false;
+        pub const init = std.mem.zeroes(LengthT);
+
+        pub fn tick(self: *LengthT, fs: FrameSequence, ch_enable: *bool) void {
+            if (fs.L > 0 and self.Enable and self.Timer > 0) {
+                self.Timer -= 1;
+                if (self.Timer == 0) ch_enable.* = false;
+            }
         }
-    }
 
-    pub fn trigger(self: *Length) void {
-        if (self.Timer == 0) self.set_timer(0);
-    }
+        pub fn trigger(self: *LengthT) void {
+            if (self.Timer == 0) self.set_timer(0);
+        }
 
-    pub fn update_length(self: *Length, duration: u6) void {
-        self.Duration = duration;
-        self.set_timer(duration);
-    }
+        pub fn update_length(self: *LengthT, duration: T) void {
+            self.Duration = duration;
+            self.set_timer(duration);
+        }
 
-    pub fn set_timer(self: *Length, duration: u6) void {
-        self.Timer = @as(usize, 64) - duration;
-    }
-};
+        pub fn set_timer(self: *LengthT, duration: T) void {
+            self.Timer = @as(usize, std.math.maxInt(T)) + 1 - duration;
+        }
+    };
+}
 
 /// NRx2
 pub const Envelope = struct {
@@ -320,21 +415,6 @@ pub const Envelope = struct {
 };
 
 // NOTE: clock notes may be wrong, but leaving here for reference on numbers
-// clocked at 2^21Hz (2 t-cycles), sample rate can be anywhere from 2^21Hz to 1024Hz
-pub const VoiceWave = packed struct(u40) {
-    ___1: u7, // 0x00
-    DACEnable: bool,
-    LengthTimer: u8, // 0x01
-    ___2: u5, // 0x02
-    OutputLevel: u2, // 0=mute, 1=100%, 2=50%, 3=25%
-    ___3: u1,
-    Period: u11, // 0x03.0..0x04.2, FIXME: lies between byte boundary, make sure packed struct plays nice
-    ___4: u3, // 0x04.3
-    ControlEnable: bool,
-    ControlTrigger: bool,
-};
-
-// NOTE: clock notes may be wrong, but leaving here for reference on numbers
 // LFSR clocked at anywhere from 2^19Hz to ~4.5Hz, with 0Hz cases possible
 pub const VoiceNoise = packed struct(u40) {
     ___1: u8, // 0x00
@@ -347,7 +427,7 @@ pub const VoiceNoise = packed struct(u40) {
     LFSRWidth: u1,
     ClockShift: u4,
     ___3: u6, // 0x04
-    ControlEnable: bool,
+    ControlLengthEnable: bool,
     ControlTrigger: bool,
 };
 
@@ -389,10 +469,10 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
     return switch (addr) {
         0xFF10...0xFF14 => self.VP1.read(addr - 0xFF10),
         0xFF15...0xFF19 => self.VP2.read(addr - 0xFF15),
-        0xFF1A...0xFF1E => std.mem.asBytes(&self.VWv)[addr - 0xFF1A],
+        0xFF1A...0xFF1E => self.VWv.read(addr - 0xFF1A),
         0xFF1F...0xFF23 => std.mem.asBytes(&self.VNs)[addr - 0xFF1F],
         0xFF24...0xFF26 => std.mem.asBytes(&self.Control)[addr - 0xFF24],
-        0xFF30...0xFF3F => self.WaveRAM[addr - 0xFF30],
+        0xFF30...0xFF3F => self.VWv.RAM[addr - 0xFF30],
         else => unreachable,
     };
 }
@@ -404,10 +484,10 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
     switch (addr) {
         0xFF10...0xFF14 => self.VP1.write(addr - 0xFF10, value),
         0xFF15...0xFF19 => self.VP2.write(addr - 0xFF15, value),
-        0xFF1A...0xFF1E => std.mem.asBytes(&self.VWv)[addr - 0xFF1A] = value,
+        0xFF1A...0xFF1E => self.VWv.write(addr - 0xFF1A, value),
         0xFF1F...0xFF23 => std.mem.asBytes(&self.VNs)[addr - 0xFF1F] = value,
         0xFF24...0xFF26 => std.mem.asBytes(&self.Control)[addr - 0xFF24] = value,
-        0xFF30...0xFF3F => self.WaveRAM[addr - 0xFF30] = value,
+        0xFF30...0xFF3F => self.VWv.RAM[addr - 0xFF30] = value,
         else => unreachable,
     }
 }
