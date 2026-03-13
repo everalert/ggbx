@@ -65,10 +65,15 @@ pub fn init(vtbl: *const VTable, mem: *Memory) APU {
     };
 }
 
+// t-cycles
 pub fn tick(self: *APU) void {
     const div = self.mem.read(0xFF04);
     var fs: FrameSequence = .none;
 
+    // FIXME: don't just (div & 0b11111); apparently the "bit4 falling edge" part
+    //  is important because it means if DIV is written to then whether or not
+    //  this results in an APU clock depends on wether that bit was high, not
+    //  if all bits up to it become 0
     // 512Hz; TODO: should be 6 bits in double-speed mode (CGB)
     if (div != self.info_frame_start_div and self.mem.read(0xFF04) & 0b11111 == 0) {
         self.Timer +%= 1;
@@ -100,12 +105,10 @@ pub const VoicePulse = struct {
     Enable: bool,
     Trigger: bool, // FIXME: remove? this is not actually read from (i think), even internally
     Volume: u4,
-    Frequency: u11,
+    Period: Period(3), // phase = duty cycle step
     Sweep: Sweep,
     Length: Length(6),
     Envelope: Envelope,
-    PeriodTimer: usize,
-    Phase: u3, // duty cycle step
     DutyCycle: u2,
 
     const DutyCycleLUT = [4][8]u1{
@@ -118,12 +121,10 @@ pub const VoicePulse = struct {
     pub fn init(use_sweep: bool) VoicePulse {
         _ = use_sweep;
         return VoicePulse{
-            .Phase = 0,
-            .Trigger = false,
-            .Frequency = 0,
-            .Volume = 0,
             .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
-            .PeriodTimer = 4 * 2048,
+            .Trigger = false,
+            .Period = .init,
+            .Volume = 0,
             .Sweep = .init,
             .Length = .init,
             .Envelope = .init,
@@ -131,16 +132,9 @@ pub const VoicePulse = struct {
         };
     }
 
-    // t-cycles
+    // t-cycles; should be DIV-APU cycles, need to fix Period
     pub fn tick(self: *VoicePulse, fs: FrameSequence) void {
-        // NOTE: not sure yet how intertwined Frequency will be with sweep/duty
-        //  compared to in other channels, so leaving this unabstracted for now
-        self.PeriodTimer -|= 1;
-        if (self.PeriodTimer == 0) {
-            self.Phase +%= 1;
-            self.reset_frequency_timer();
-        }
-
+        _ = self.Period.tick(fs);
         self.Length.tick(fs, &self.Enable);
         self.Envelope.tick(fs, &self.Volume);
         //if (self.SweepFunctionalityEnabled) self.Sweep.tick(fs);
@@ -150,7 +144,7 @@ pub const VoicePulse = struct {
         // FIXME: check whether Enable should not be set if DAC is off, or if DAC
         //  is just an override and they don't care about each other
         self.Enable = true;
-        self.reset_frequency_timer();
+        self.Period.trigger(false);
         self.Length.trigger();
         self.Envelope.trigger(&self.Volume);
         //self.Sweep.trigger();
@@ -161,11 +155,7 @@ pub const VoicePulse = struct {
 
         // 15/255 is plenty loud, so just not bothering with remapping and handling
         // overflows and all that; possibly add volume at app-level if needed
-        return self.Volume * DutyCycleLUT[self.DutyCycle][self.Phase];
-    }
-
-    fn reset_frequency_timer(self: *VoicePulse) void {
-        self.PeriodTimer = 4 * (@as(usize, 2048) - self.Frequency);
+        return self.Volume * DutyCycleLUT[self.DutyCycle][self.Period.Phase];
     }
 
     // FIXME: confirm whether write-only bits should be read as 1s or 0s
@@ -189,9 +179,9 @@ pub const VoicePulse = struct {
                 self.DutyCycle = @truncate(value >> 6);
                 self.Length.update_length(@truncate(value));
             },
-            3 => self.Frequency = (self.Frequency & 0x700) | value,
+            3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
             4 => {
-                self.Frequency = (self.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
+                self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
                 self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
                 self.Trigger = value & MASK_TRIGGER > 0;
                 if (self.Trigger) self.trigger();
@@ -201,17 +191,17 @@ pub const VoicePulse = struct {
     }
 };
 
-// NOTE: clock notes may be wrong, but leaving here for reference on numbers
-// clocked at 2^21Hz (2 t-cycles), sample rate can be anywhere from 2^21Hz to 1024Hz
+// TODO: "obscure behaviour" wrt wave-ram memory accesses when the wave channel
+//  is enabled vs disabled (and DMG vs non-DMG)
 pub const VoiceWave = struct {
     Enable: bool,
     Trigger: bool, // FIXME: remove, no need to store?
-    DACEnable: bool, // FIXME: connect to actual DAC?
+    // FIXME: "connect" DACEnable to actual DAC? apparently DAC enable is always
+    //  (NRx2 & 0xF8 != 0), but this bool is actually in NR30, not sure how it works here
+    DACEnable: bool,
     BufferedSample: u4,
     VolumeShift: u2,
-    Frequency: u11,
-    PeriodTimer: usize,
-    Phase: u5, // wave ram step
+    Period: Period(5), // phase = wave ram step
     Length: Length(8),
     RAM: [0x10]u8,
 
@@ -222,27 +212,19 @@ pub const VoiceWave = struct {
             .DACEnable = true, // FIXME: confirm whether DAC initially enabled or disabled
             .BufferedSample = 0,
             .VolumeShift = 0,
-            .Frequency = 0,
-            .PeriodTimer = 4 * 2048,
-            .Phase = 0,
+            .Period = .init,
             .Length = .init,
             .RAM = std.mem.zeroes([0x10]u8),
         };
     }
 
-    // t-cycles
+    // t-cycles; should be DIV-APU cycles, need to change Period
     pub fn tick(self: *VoiceWave, fs: FrameSequence) void {
-        // NOTE: not sure yet how intertwined Frequency will be with sweep/duty
-        //  compared to in other channels, so leaving this unabstracted for now
-        self.PeriodTimer -|= 1;
-        if (self.PeriodTimer == 0) {
-            self.Phase +%= 1;
-            // upper nibble first, so s2->s1 bit order
-            const s = self.RAM[self.Phase / 2];
-            self.BufferedSample = if (self.Phase % 2 == 0) @truncate(s >> 4) else @truncate(s);
-            self.reset_frequency_timer();
+        if (self.Period.tick(fs)) {
+            // upper nibble first, so sample2->sample1 bit order
+            const s = self.RAM[self.Period.Phase / 2];
+            self.BufferedSample = if (self.Period.Phase % 2 == 0) @truncate(s >> 4) else @truncate(s);
         }
-
         self.Length.tick(fs, &self.Enable);
     }
 
@@ -250,8 +232,7 @@ pub const VoiceWave = struct {
         // FIXME: check whether Enable should not be set if DAC is off, or if DAC
         //  is just an override and they don't care about each other
         self.Enable = true;
-        self.Phase = 0; // wave ram position
-        self.reset_frequency_timer();
+        self.Period.trigger(true);
         self.Length.trigger();
     }
 
@@ -259,10 +240,6 @@ pub const VoiceWave = struct {
         if (!self.Enable or !self.DACEnable or self.VolumeShift == 0) return 0;
 
         return self.BufferedSample >> (self.VolumeShift - 1);
-    }
-
-    fn reset_frequency_timer(self: *VoiceWave) void {
-        self.PeriodTimer = 4 * (@as(usize, 2048) - self.Frequency);
     }
 
     pub fn read(self: *VoiceWave, index: u16) u8 {
@@ -280,9 +257,9 @@ pub const VoiceWave = struct {
             0 => self.DACEnable = value & MASK_DAC_ENABLE > 0,
             2 => self.VolumeShift = @truncate(value >> 5),
             1 => self.Length.update_length(value),
-            3 => self.Frequency = (self.Frequency & 0x700) | value,
+            3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
             4 => {
-                self.Frequency = (self.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
+                self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
                 self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
                 self.Trigger = value & MASK_TRIGGER > 0;
                 if (self.Trigger) self.trigger();
@@ -415,6 +392,39 @@ pub const Envelope = struct {
         self.R = @bitCast(value);
     }
 };
+
+pub fn Period(phase_bits: u16) type {
+    const PhaseT = std.meta.Int(.unsigned, phase_bits);
+    return struct {
+        const PeriodT = @This();
+
+        Frequency: u11,
+        Timer: usize,
+        Phase: PhaseT,
+
+        pub const init = PeriodT{ .Frequency = 0, .Timer = 4 * 2048, .Phase = 0 };
+
+        // t-cycles; should be DIV-APU cycles like the others
+        pub fn tick(self: *PeriodT, _: FrameSequence) bool {
+            self.Timer -|= 1;
+            if (self.Timer == 0) {
+                self.Phase +%= 1;
+                self.reset_timer();
+                return true;
+            }
+            return false;
+        }
+
+        pub fn trigger(self: *PeriodT, comptime reset_phase: bool) void {
+            if (reset_phase) self.Phase = 0;
+            self.reset_timer();
+        }
+
+        fn reset_timer(self: *PeriodT) void {
+            self.Timer = 4 * (@as(usize, 2048) - self.Frequency);
+        }
+    };
+}
 
 // NOTE: clock notes may be wrong, but leaving here for reference on numbers
 // LFSR clocked at anywhere from 2^19Hz to ~4.5Hz, with 0Hz cases possible
