@@ -271,10 +271,6 @@ pub const VoiceWave = struct {
     }
 };
 
-// FIXME: for some reason this channel never activates (checked in zelda and
-//  yellow), so cannot verify the output or timing is good, but the LFSR itself
-//  should be correct. could be a problem elsewhere like the blargg roms not
-//  getting past boot; check over this periodically after passing more test roms.
 pub const VoiceNoise = struct {
     Enable: bool,
     Trigger: bool, // FIXME: remove? this is not actually read from (i think), even internally
@@ -321,8 +317,7 @@ pub const VoiceNoise = struct {
     // FIXME: confirm whether write-only bits should be read as 1s or 0s
     pub fn read(self: *VoiceNoise, index: u16) u8 {
         return switch (index) {
-            0 => 0xFF, // nothing in NR40
-            1 => (@as(u8, self.DutyCycle) << 6) | 0x3F, // length timer write-only
+            0, 1 => 0xFF, // nothing in NR40, length timer write-only
             2 => self.Envelope.read(),
             3 => self.LFSR.read(),
             4 => 0xBF | (@as(u8, 0x40) * @intFromBool(self.Length.Enable)), // trigger write-only
@@ -508,9 +503,9 @@ pub const LFSR = struct {
     Shifter: u16,
     Timer: usize,
     R: packed struct(u8) {
-        Shift: u4,
-        Width: u1, // 0=15bit 1=7bit
         Divider: u3,
+        Width: u1, // 0=15bit 1=7bit
+        Shift: u4,
     },
 
     pub const init = LFSR{ .Shifter = 0, .Timer = 0x80000, .R = @bitCast(@as(u8, 0)) };
@@ -527,6 +522,7 @@ pub const LFSR = struct {
 
     pub fn trigger(self: *LFSR) void {
         self.Shifter = 0;
+        //self.reset_timer();
     }
 
     pub fn shift(self: *LFSR) void {
@@ -536,10 +532,16 @@ pub const LFSR = struct {
         self.Shifter = (self.Shifter & ~mask) | (mask * ~next);
     }
 
+    // FIXME: this timing matches some documentation, but may be wrong; noise
+    //  sounds high-pitched in some cases (LA beach), and slightly off even
+    //  in cases it sounds "right" (LA thunder, title schwing). more common
+    //  timing formulas sound even more wrong; not entirely sure the problem
+    //  isn't just the audio output folding the samples, but 32KHz should be
+    //  enough to not fold most of it regardless of algorithm?
     pub fn reset_timer(self: *LFSR) void {
-        self.Timer = @as(usize, 0x100000) /
-            (@as(usize, self.R.Divider) + 1) /
-            ((@as(usize, self.R.Shift) + 1) << 1);
+        const div: usize = self.R.Divider;
+        const shf: u6 = self.R.Shift;
+        self.Timer = @max(8, div << 4) << shf;
     }
 
     pub fn read(self: *const LFSR) u8 {
@@ -645,7 +647,7 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
         0xFF10...0xFF14 => self.VP1.read(addr - 0xFF10),
         0xFF15...0xFF19 => self.VP2.read(addr - 0xFF15),
         0xFF1A...0xFF1E => self.VWv.read(addr - 0xFF1A),
-        0xFF1F...0xFF23 => std.mem.asBytes(&self.VNs)[addr - 0xFF1F],
+        0xFF1F...0xFF23 => self.VNs.read(addr - 0xFF1F),
         0xFF24...0xFF26 => std.mem.asBytes(&self.Control)[addr - 0xFF24],
         0xFF30...0xFF3F => self.VWv.RAM[addr - 0xFF30],
         else => unreachable,
@@ -660,7 +662,7 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
         0xFF10...0xFF14 => self.VP1.write(addr - 0xFF10, value),
         0xFF15...0xFF19 => self.VP2.write(addr - 0xFF15, value),
         0xFF1A...0xFF1E => self.VWv.write(addr - 0xFF1A, value),
-        0xFF1F...0xFF23 => std.mem.asBytes(&self.VNs)[addr - 0xFF1F] = value,
+        0xFF1F...0xFF23 => self.VNs.write(addr - 0xFF1F, value),
         0xFF24...0xFF26 => std.mem.asBytes(&self.Control)[addr - 0xFF24] = value,
         0xFF30...0xFF3F => self.VWv.RAM[addr - 0xFF30] = value,
         else => unreachable,

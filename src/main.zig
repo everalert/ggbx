@@ -26,6 +26,8 @@ const BOOT = @embedFile("boot-dmg");
 //const GAME = @embedFile("game-blargg-cpu-instrs-01");
 //const GAME = @embedFile("game-mooneye-mbc1-bits-ramg");
 //const GAME = @embedFile("game-bully");
+//const GAME = @embedFile("game-noise-test");
+//const GAME = @embedFile("game-square-test");
 // games
 //const GAME = @embedFile("game-tetris");
 //const GAME = @embedFile("game-tennis");

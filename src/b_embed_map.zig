@@ -118,6 +118,8 @@ pub const ROM_MAP_GAME = [_]EmbedMap{
     .{ "game-mooneye-mbc1-bits-mode", ".testing/suite/mooneye-test-suite/emulator-only/mbc1/bits_mode.gb" },
     .{ "game-mooneye-mbc1-bits-ramg", ".testing/suite/mooneye-test-suite/emulator-only/mbc1/bits_ramg.gb" },
     .{ "game-bully", ".testing/suite/bully/bully.gb" },
+    .{ "game-noise-test", ".testing/gb-noise-test/noise_test.gb" },
+    .{ "game-square-test", ".testing/gb-square-test/square_test.gb" },
 };
 
 // TODO: some kind of test definition that can be used to setup the right gameboy
