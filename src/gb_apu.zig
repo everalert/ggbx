@@ -85,7 +85,7 @@ pub fn tick(self: *APU) void {
 pub fn sample(self: *APU) struct { L: u8, R: u8 } {
     var s: u8 = 0x80; // silence point is at 128 for u8 sound sample
     s += self.VP1.sample();
-    s -= self.VP2.sample();
+    s += self.VP2.sample();
     s += self.VWv.sample();
     return .{ .L = s, .R = s };
 }
@@ -207,6 +207,7 @@ pub const VoiceWave = struct {
     Enable: bool,
     Trigger: bool, // FIXME: remove, no need to store?
     DACEnable: bool, // FIXME: connect to actual DAC?
+    BufferedSample: u4,
     VolumeShift: u2,
     Frequency: u11,
     PeriodTimer: usize,
@@ -219,6 +220,7 @@ pub const VoiceWave = struct {
             .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
             .Trigger = false,
             .DACEnable = true, // FIXME: confirm whether DAC initially enabled or disabled
+            .BufferedSample = 0,
             .VolumeShift = 0,
             .Frequency = 0,
             .PeriodTimer = 4 * 2048,
@@ -235,6 +237,9 @@ pub const VoiceWave = struct {
         self.PeriodTimer -|= 1;
         if (self.PeriodTimer == 0) {
             self.Phase +%= 1;
+            // upper nibble first, so s2->s1 bit order
+            const s = self.RAM[self.Phase / 2];
+            self.BufferedSample = if (self.Phase % 2 == 0) @truncate(s >> 4) else @truncate(s);
             self.reset_frequency_timer();
         }
 
@@ -253,10 +258,7 @@ pub const VoiceWave = struct {
     pub fn sample(self: *VoiceWave) u8 {
         if (!self.Enable or !self.DACEnable or self.VolumeShift == 0) return 0;
 
-        // upper nibble first, so s2->s1 bit order
-        const s = self.RAM[self.Phase / 2];
-        const v: u4 = if (self.Phase % 2 == 0) @truncate(s >> 4) else @truncate(s);
-        return v >> (self.VolumeShift - 1);
+        return self.BufferedSample >> (self.VolumeShift - 1);
     }
 
     fn reset_frequency_timer(self: *VoiceWave) void {
