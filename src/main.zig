@@ -153,18 +153,6 @@ pub const App = struct {
         self.rd.deinit(); // FIXME: don't like this alloc so much
     }
 
-    // TODO: large array size, and dynamically pushing based on loop length, since
-    //  the number of samples until the next gb audio frame is not fixed due to
-    //  DIV timer stuff
-    // (32KiHz / gb_audio_frames_per_second(512)) * bits_per_channel(8) * channels(2)
-    // 128 t-cycles per sample
-    // 64 samples per audio frame per channel
-    const SilentAudioFrame: [128]u8 = blk: {
-        var samples: [128]u8 = undefined;
-        @memset(&samples, 0x80); // 128 is silent value for u8 audio sample
-        break :blk samples;
-    };
-
     // TODO: worth sanity checking against total_amount?
     // NOTE: audio used for timing of overall emulation, so (for now?) all the
     //  tick pacing stuff lives here

@@ -23,6 +23,7 @@ VNs: VoiceNoise,
 info_count_frame: u64,
 info_frame_start_div: u8,
 
+const DISABLED_SOUND_SAMPLE: u4 = 0;
 const MASK_TRIGGER: u8 = 0x80;
 const MASK_LENGTH_ENABLE: u8 = 0x40;
 const MASK_DAC_ENABLE: u8 = 0x80;
@@ -86,13 +87,18 @@ pub fn tick(self: *APU) void {
     self.VNs.tick(fs);
 }
 
-pub fn sample(self: *APU) struct { L: u8, R: u8 } {
-    var s: u8 = 0x80; // silence point is at 128 for u8 sound sample
-    if (self.VP1.dac_enabled()) s += self.VP1.sample();
-    if (self.VP2.dac_enabled()) s += self.VP2.sample();
-    if (self.VWv.dac_enabled()) s += self.VWv.sample();
-    if (self.VNs.dac_enabled()) s += self.VNs.sample();
-    return .{ .L = s, .R = s };
+pub fn sample(self: *APU) struct { L: f32, R: f32 } {
+    var s: f32 = 0;
+    if (self.VP1.dac_enabled()) s += sample_to_f32(self.VP1.sample());
+    if (self.VP2.dac_enabled()) s += sample_to_f32(self.VP2.sample());
+    if (self.VWv.dac_enabled()) s += sample_to_f32(self.VWv.sample());
+    if (self.VNs.dac_enabled()) s += sample_to_f32(self.VNs.sample());
+    return .{ .L = s / 16, .R = s / 16 }; // s/16 to roughly match pre-f32 volume levels
+}
+
+/// 0..15 -> -1.0..+1.0
+fn sample_to_f32(s: u4) f32 {
+    return @as(f32, @floatFromInt(s)) * 2 / 15.0 - 1.0;
 }
 
 // FIXME: possibly use metaprogramming to comptime switch on enabling sweep register/functionality
@@ -138,8 +144,7 @@ pub const VoicePulse = struct {
     }
 
     fn trigger(self: *VoicePulse) void {
-        if (!self.dac_enabled()) return;
-        self.Enable = true;
+        self.Enable = self.dac_enabled();
         self.Period.trigger(false);
         self.Length.trigger();
         self.Envelope.trigger(&self.Volume);
@@ -147,7 +152,7 @@ pub const VoicePulse = struct {
     }
 
     pub fn sample(self: *VoicePulse) u4 {
-        if (!self.Enable) return 0;
+        if (!self.Enable) return DISABLED_SOUND_SAMPLE;
         return self.Volume * DutyCycleLUT[self.DutyCycle][self.Period.Phase];
     }
 
@@ -221,14 +226,13 @@ pub const VoiceWave = struct {
     }
 
     fn trigger(self: *VoiceWave) void {
-        if (!self.dac_enabled()) return;
-        self.Enable = true;
+        self.Enable = self.dac_enabled();
         self.Period.trigger(true);
         self.Length.trigger();
     }
 
     pub fn sample(self: *VoiceWave) u4 {
-        if (!self.Enable or self.VolumeShift == 0) return 0;
+        if (!self.Enable or self.VolumeShift == 0) return DISABLED_SOUND_SAMPLE;
         return self.BufferedSample >> (self.VolumeShift - 1);
     }
 
@@ -287,15 +291,14 @@ pub const VoiceNoise = struct {
     }
 
     fn trigger(self: *VoiceNoise) void {
-        if (!self.dac_enabled()) return;
-        self.Enable = true;
+        self.Enable = self.dac_enabled();
         self.Length.trigger();
         self.Envelope.trigger(&self.Volume);
         self.LFSR.trigger();
     }
 
     pub fn sample(self: *VoiceNoise) u4 {
-        if (!self.Enable) return 0;
+        if (!self.Enable) return DISABLED_SOUND_SAMPLE;
         return self.Volume * @as(u1, @truncate(self.LFSR.Shifter));
     }
 
