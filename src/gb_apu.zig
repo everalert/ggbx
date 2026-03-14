@@ -105,7 +105,6 @@ pub const VTable = struct {
 // FIXME: possibly use metaprogramming to comptime switch on enabling sweep register/functionality
 pub const VoicePulse = struct {
     Enable: bool,
-    Trigger: bool, // FIXME: remove? this is not actually read from (i think), even internally
     Volume: u4,
     Period: Period(3), // phase = duty cycle step
     Sweep: Sweep,
@@ -124,7 +123,6 @@ pub const VoicePulse = struct {
         _ = use_sweep;
         return VoicePulse{
             .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
-            .Trigger = false,
             .Period = .init,
             .Volume = 0,
             .Sweep = .init,
@@ -185,8 +183,7 @@ pub const VoicePulse = struct {
             4 => {
                 self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
                 self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
-                self.Trigger = value & MASK_TRIGGER > 0;
-                if (self.Trigger) self.trigger();
+                if (value & MASK_TRIGGER > 0) self.trigger();
             },
             else => unreachable,
         }
@@ -197,7 +194,6 @@ pub const VoicePulse = struct {
 //  is enabled vs disabled (and DMG vs non-DMG)
 pub const VoiceWave = struct {
     Enable: bool,
-    Trigger: bool, // FIXME: remove, no need to store?
     // FIXME: "connect" DACEnable to actual DAC? apparently DAC enable is always
     //  (NRx2 & 0xF8), but for wave channel only it is controlled by this bool (NR30 & 0x80)
     DACEnable: bool,
@@ -210,7 +206,6 @@ pub const VoiceWave = struct {
     pub fn init() VoiceWave {
         return VoiceWave{
             .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
-            .Trigger = false,
             .DACEnable = true, // FIXME: confirm whether DAC initially enabled or disabled
             .BufferedSample = 0,
             .VolumeShift = 0,
@@ -263,8 +258,7 @@ pub const VoiceWave = struct {
             4 => {
                 self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
                 self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
-                self.Trigger = value & MASK_TRIGGER > 0;
-                if (self.Trigger) self.trigger();
+                if (value & MASK_TRIGGER > 0) self.trigger();
             },
             else => unreachable,
         }
@@ -273,7 +267,6 @@ pub const VoiceWave = struct {
 
 pub const VoiceNoise = struct {
     Enable: bool,
-    Trigger: bool, // FIXME: remove? this is not actually read from (i think), even internally
     Volume: u4,
     Length: Length(6),
     Envelope: Envelope,
@@ -282,7 +275,6 @@ pub const VoiceNoise = struct {
     pub fn init() VoiceNoise {
         return VoiceNoise{
             .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
-            .Trigger = false,
             .Volume = 0,
             .Length = .init,
             .Envelope = .init,
@@ -334,8 +326,7 @@ pub const VoiceNoise = struct {
             3 => self.LFSR.write(value),
             4 => {
                 self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
-                self.Trigger = value & MASK_TRIGGER > 0;
-                if (self.Trigger) self.trigger();
+                if (value & MASK_TRIGGER > 0) self.trigger();
             },
             else => unreachable,
         }
