@@ -8,7 +8,6 @@ const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
 
-vtbl: *const VTable,
 bus: BusIO,
 mem: *Memory,
 
@@ -49,9 +48,8 @@ pub const FrameSequence = packed struct(u3) {
     };
 };
 
-pub fn init(vtbl: *const VTable, mem: *Memory) APU {
+pub fn init(mem: *Memory) APU {
     return APU{
-        .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
         .mem = mem,
         .Timer = 0,
@@ -90,17 +88,12 @@ pub fn tick(self: *APU) void {
 
 pub fn sample(self: *APU) struct { L: u8, R: u8 } {
     var s: u8 = 0x80; // silence point is at 128 for u8 sound sample
-    s += self.VP1.sample();
-    s += self.VP2.sample();
-    s += self.VWv.sample();
-    s += self.VNs.sample();
+    if (self.VP1.dac_enabled()) s += self.VP1.sample();
+    if (self.VP2.dac_enabled()) s += self.VP2.sample();
+    if (self.VWv.dac_enabled()) s += self.VWv.sample();
+    if (self.VNs.dac_enabled()) s += self.VNs.sample();
     return .{ .L = s, .R = s };
 }
-
-// TODO: interface for output implementers
-pub const VTable = struct {
-    pub const NullVTable = VTable{};
-};
 
 // FIXME: possibly use metaprogramming to comptime switch on enabling sweep register/functionality
 pub const VoicePulse = struct {
@@ -140,9 +133,12 @@ pub const VoicePulse = struct {
         //if (self.SweepFunctionalityEnabled) self.Sweep.tick(fs);
     }
 
+    pub fn dac_enabled(self: *VoicePulse) bool {
+        return (self.Envelope.R.Direction > 0) | (self.Envelope.R.Initial > 0);
+    }
+
     fn trigger(self: *VoicePulse) void {
-        // FIXME: check whether Enable should not be set if DAC is off, or if DAC
-        //  is just an override and they don't care about each other
+        if (!self.dac_enabled()) return;
         self.Enable = true;
         self.Period.trigger(false);
         self.Length.trigger();
@@ -152,9 +148,6 @@ pub const VoicePulse = struct {
 
     pub fn sample(self: *VoicePulse) u4 {
         if (!self.Enable) return 0;
-
-        // 15/255 is plenty loud, so just not bothering with remapping and handling
-        // overflows and all that; possibly add volume at app-level if needed
         return self.Volume * DutyCycleLUT[self.DutyCycle][self.Period.Phase];
     }
 
@@ -174,11 +167,11 @@ pub const VoicePulse = struct {
         switch (index) {
             0 => self.Sweep.write(value),
             // TODO: turn DAC off if NR12 bits 3-7 all 0 on write
-            2 => self.Envelope.write(value),
             1 => {
                 self.DutyCycle = @truncate(value >> 6);
                 self.Length.update_length(@truncate(value));
             },
+            2 => self.Envelope.write(value),
             3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
             4 => {
                 self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
@@ -194,8 +187,6 @@ pub const VoicePulse = struct {
 //  is enabled vs disabled (and DMG vs non-DMG)
 pub const VoiceWave = struct {
     Enable: bool,
-    // FIXME: "connect" DACEnable to actual DAC? apparently DAC enable is always
-    //  (NRx2 & 0xF8), but for wave channel only it is controlled by this bool (NR30 & 0x80)
     DACEnable: bool,
     BufferedSample: u4,
     VolumeShift: u2,
@@ -225,17 +216,19 @@ pub const VoiceWave = struct {
         self.Length.tick(fs, &self.Enable);
     }
 
+    pub fn dac_enabled(self: *VoiceWave) bool {
+        return self.DACEnable;
+    }
+
     fn trigger(self: *VoiceWave) void {
-        // FIXME: check whether Enable should not be set if DAC is off, or if DAC
-        //  is just an override and they don't care about each other
+        if (!self.dac_enabled()) return;
         self.Enable = true;
         self.Period.trigger(true);
         self.Length.trigger();
     }
 
     pub fn sample(self: *VoiceWave) u4 {
-        if (!self.Enable or !self.DACEnable or self.VolumeShift == 0) return 0;
-
+        if (!self.Enable or self.VolumeShift == 0) return 0;
         return self.BufferedSample >> (self.VolumeShift - 1);
     }
 
@@ -289,9 +282,12 @@ pub const VoiceNoise = struct {
         self.Envelope.tick(fs, &self.Volume);
     }
 
+    pub fn dac_enabled(self: *VoiceNoise) bool {
+        return (self.Envelope.R.Direction > 0) | (self.Envelope.R.Initial > 0);
+    }
+
     fn trigger(self: *VoiceNoise) void {
-        // FIXME: check whether Enable should not be set if DAC is off, or if DAC
-        //  is just an override and they don't care about each other
+        if (!self.dac_enabled()) return;
         self.Enable = true;
         self.Length.trigger();
         self.Envelope.trigger(&self.Volume);
@@ -300,9 +296,6 @@ pub const VoiceNoise = struct {
 
     pub fn sample(self: *VoiceNoise) u4 {
         if (!self.Enable) return 0;
-
-        // 15/255 is plenty loud, so just not bothering with remapping and handling
-        // overflows and all that; possibly add volume at app-level if needed
         return self.Volume * @as(u1, @truncate(self.LFSR.Shifter));
     }
 

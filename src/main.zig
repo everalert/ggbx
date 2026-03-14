@@ -116,7 +116,7 @@ pub const App = struct {
 
         self.gb_cart = .init_auto(GAME, &ERAM);
         self.gb_cpu = .init(&self.gb_memory.memory);
-        self.gb_apu = .init(&APU.VTable.NullVTable, &self.gb_memory.memory);
+        self.gb_apu = .init(&self.gb_memory.memory);
         self.gb_timer = .init(&self.gb_memory.memory);
         self.gb_memory = .init(
             &self.gb_cpu,
