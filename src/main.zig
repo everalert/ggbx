@@ -175,57 +175,40 @@ pub const App = struct {
     //  of manual DIV writing action, if sizing them against DIV
     // FIXME: re-impl app.debug_uncap_framerate; non-functional since moving to
     //  audio-synced timing
+    /// callback for stream instance stored in app.audio.stream
     pub fn cb_audio_stream(
         data: ?*anyopaque,
-        stream: ?*c.SDL_AudioStream,
+        _: ?*c.SDL_AudioStream,
         addtl_amount: c_int,
         _: c_int, // total_amount
     ) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(data.?));
 
         var pushed: c_int = 0;
-
+        var stopped = false;
         const should_start = (!self.debug_step_enabled or self.debug_step_once);
         const should_stop_at_vblank = (self.debug_step_enabled and self.debug_step_once);
 
-        // TODO: move the audio output/accumulation-related stuff to app_audio,
-        //  so that all this has to do is call something like "emit_audio_buffer"
         const current_vblank = self.rd.gb_video.ppu.info_count_vblank;
-        while (pushed < addtl_amount) : (pushed += SilentAudioFrame.len) {
+        while (pushed < addtl_amount and !stopped) {
             const should_continue =
                 !should_stop_at_vblank or self.rd.gb_video.ppu.info_count_vblank <= current_vblank;
 
             if (should_start and should_continue) {
                 defer if (self.rd.gb_video.ppu.info_count_vblank > current_vblank) {
                     self.debug_step_once = false;
+                    stopped = true;
                 };
 
-                var frame = std.mem.zeroes(@TypeOf(SilentAudioFrame));
-                var frame_i: usize = 0;
-                var sampleL: u32 = 0;
-                var sampleR: u32 = 0;
                 const current_apu_frame = self.gb_apu.info_count_frame;
                 while (self.gb_apu.info_count_frame <= current_apu_frame) {
                     self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
                     const samples = self.gb_apu.sample(); // TODO: FIR filter?
-                    sampleL +|= samples.L;
-                    sampleR +|= samples.R;
-                    if (self.gb_cpu.ClockCycle % 128 == 0) { // 128 t-cycles per sample
-                        frame[frame_i + 0] = @truncate(sampleL / 128);
-                        frame[frame_i + 1] = @truncate(sampleR / 128);
-                        frame_i += 2;
-                        sampleL = 0;
-                        sampleR = 0;
-                    }
+                    pushed += self.audio.sample_accumulate(samples.L, samples.R);
                 }
 
-                // TODO: push real audio samples to stream; this is only here to trick
-                //  SDL into progressing the timing
-                SDLEP(c.SDL_PutAudioStreamData(stream, &frame, frame.len));
-            } else {
-                // not ticking cpu, so not outputting sound
-                SDLEP(c.SDL_PutAudioStreamData(stream, &SilentAudioFrame, SilentAudioFrame.len));
-            }
+                continue;
+            } else break;
         }
     }
 };
