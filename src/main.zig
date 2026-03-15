@@ -185,6 +185,10 @@ pub const App = struct {
             if (should_start and should_continue) {
                 defer if (self.rd.gb_video.ppu.info_count_vblank > current_vblank) {
                     self.debug_step_once = false;
+                    // NOTE: this line is probably what's preventing the callback
+                    //  from locking up even though `pushed` is never added to,
+                    //  since this will force the loop to end at every vblank
+                    //  regardless of how much audio is remaining to be pushed
                     stopped = true;
                 };
 
