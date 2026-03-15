@@ -172,35 +172,23 @@ pub const App = struct {
     ) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(data.?));
 
+        if (self.debug_step_enabled and !self.debug_step_once) return;
+
+        const should_stop_at_vblank = self.debug_step_enabled and self.debug_step_once;
+        const current_vblank = self.rd.gb_video.ppu.info_count_vblank;
+
         var pushed: c_int = 0;
         var stopped = false;
-        const should_start = (!self.debug_step_enabled or self.debug_step_once);
-        const should_stop_at_vblank = (self.debug_step_enabled and self.debug_step_once);
-
-        const current_vblank = self.rd.gb_video.ppu.info_count_vblank;
         while (pushed < addtl_amount and !stopped) {
-            const should_continue =
-                !should_stop_at_vblank or self.rd.gb_video.ppu.info_count_vblank <= current_vblank;
+            const current_apu_frame = self.gb_apu.info_count_frame;
+            while (self.gb_apu.info_count_frame <= current_apu_frame) {
+                self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
+                const samples = self.gb_apu.sample(); // TODO: FIR filter?
+                pushed += self.audio.sample_accumulate(samples.L, samples.R);
+            }
 
-            if (should_start and should_continue) {
-                defer if (self.rd.gb_video.ppu.info_count_vblank > current_vblank) {
-                    self.debug_step_once = false;
-                    // NOTE: this line is probably what's preventing the callback
-                    //  from locking up even though `pushed` is never added to,
-                    //  since this will force the loop to end at every vblank
-                    //  regardless of how much audio is remaining to be pushed
-                    stopped = true;
-                };
-
-                const current_apu_frame = self.gb_apu.info_count_frame;
-                while (self.gb_apu.info_count_frame <= current_apu_frame) {
-                    self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
-                    const samples = self.gb_apu.sample(); // TODO: FIR filter?
-                    pushed += self.audio.sample_accumulate(samples.L, samples.R);
-                }
-
-                continue;
-            } else break;
+            self.debug_step_once &= self.rd.gb_video.ppu.info_count_vblank <= current_vblank;
+            stopped |= should_stop_at_vblank and !self.debug_step_once;
         }
     }
 };

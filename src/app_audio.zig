@@ -93,12 +93,5 @@ pub fn sample_accumulate(self: *Audio, L: f32, R: f32) c_int {
     self.out_sample_start = (self.out_sample_start + OUT_BUFFER_SAMPLES) % OUT_SAMPLES_TOTAL;
     self.out_sample_count = self.out_sample_start;
 
-    // FIXME: no idea why outputting 0 is the only thing that eliminates* the
-    //  audible buzzing, but i cbf continuing to figure this out for the time
-    //  being. in theory, the function that calls this is expecting to know
-    //  how many bytes are pushed to the audio engine so it knows when to stop,
-    //  and telling it 0 at all times should lock it up entirely; need to figure
-    //  out why this works and actually solve the timing problem properly
-    //return @intCast(data.len);
-    return 0;
+    return @intCast(data.len);
 }
