@@ -12,6 +12,7 @@ bus: BusIO,
 mem: *Memory,
 
 Timer: u3,
+PrevDiv: u8,
 
 Control: MasterControl,
 VP1: VoicePulse(true),
@@ -21,13 +22,13 @@ VNs: VoiceNoise,
 
 // reference information for users to track
 info_count_frame: u64,
-info_frame_start_div: u8,
 
 const DISABLED_SOUND_SAMPLE: u4 = 0;
 const MASK_TRIGGER: u8 = 0x80;
 const MASK_LENGTH_ENABLE: u8 = 0x40;
 const MASK_DAC_ENABLE: u8 = 0x80;
 
+// TODO: convert to bools and just calculating no LUT
 // L=length S=sweep E=envelope
 pub const FrameSequence = packed struct(u3) {
     L: u1,
@@ -54,32 +55,28 @@ pub fn init(mem: *Memory) APU {
         .bus = .{ .vtbl = &BusVtbl },
         .mem = mem,
         .Timer = 0,
+        .PrevDiv = 0,
         .Control = @bitCast(@as(u24, 0)),
         .VP1 = .init,
         .VP2 = .init,
         .VWv = .init,
         .VNs = .init,
         .info_count_frame = 0,
-        .info_frame_start_div = 0,
     };
 }
 
 // t-cycles
 pub fn tick(self: *APU) void {
     const div = self.mem.read(0xFF04);
-    var fs: FrameSequence = .none;
+    defer self.PrevDiv = div;
 
-    // FIXME: don't just (div & 0b11111); apparently the "bit4 falling edge" part
-    //  is important because it means if DIV is written to then whether or not
-    //  this results in an APU clock depends on wether that bit was high, not
-    //  if all bits up to it become 0
-    // 512Hz; TODO: should be 6 bits in double-speed mode (CGB)
-    if (div != self.info_frame_start_div and self.mem.read(0xFF04) & 0b11111 == 0) {
-        self.Timer +%= 1;
-        self.info_frame_start_div = div;
-        self.info_count_frame += 1;
-        fs = FrameSequence.LUT[self.Timer];
-    }
+    // 512Hz; TODO: should be bit 6 in double-speed mode (CGB)
+    const fs: FrameSequence =
+        if ((div ^ self.PrevDiv) & ~div & 0x10 > 0) blk: {
+            self.Timer +%= 1;
+            self.info_count_frame += 1;
+            break :blk FrameSequence.LUT[self.Timer];
+        } else .none;
 
     self.VP1.tick(fs);
     self.VP2.tick(fs);
