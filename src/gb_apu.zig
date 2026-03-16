@@ -23,31 +23,26 @@ VNs: VoiceNoise,
 // reference information for users to track
 info_count_frame: u64,
 
-const DISABLED_SOUND_SAMPLE: u4 = 0;
+const DISABLED_SOUND_SAMPLE: u4 = 0x0;
 const MASK_TRIGGER: u8 = 0x80;
-const MASK_LENGTH_ENABLE: u8 = 0x40;
+const MASK_LEN_ENABLE: u8 = 0x40;
 const MASK_DAC_ENABLE: u8 = 0x80;
 
-// TODO: convert to bools and just calculating no LUT
 // L=length S=sweep E=envelope
 pub const FrameSequence = packed struct(u3) {
-    L: u1,
-    S: u1,
-    E: u1,
+    Len: bool,
+    Swp: bool,
+    Env: bool,
 
-    pub const none = std.mem.zeroes(FrameSequence);
+    pub const none: FrameSequence = @bitCast(@as(u3, 0b000));
 
-    // TODO: remove? probably not necessary/potentially slower than just calculating
-    pub const LUT = [8]FrameSequence{
-        .{ .L = 1, .S = 0, .E = 0 },
-        .{ .L = 0, .S = 0, .E = 0 },
-        .{ .L = 1, .S = 1, .E = 0 },
-        .{ .L = 0, .S = 0, .E = 0 },
-        .{ .L = 1, .S = 0, .E = 0 },
-        .{ .L = 0, .S = 0, .E = 0 },
-        .{ .L = 1, .S = 1, .E = 0 },
-        .{ .L = 0, .S = 0, .E = 1 },
-    };
+    pub fn calc(t: u3) FrameSequence {
+        return FrameSequence{
+            .Len = t % 2 == 0,
+            .Swp = t % 4 == 2,
+            .Env = t == 7,
+        };
+    }
 };
 
 pub fn init(mem: *Memory) APU {
@@ -75,7 +70,7 @@ pub fn tick(self: *APU) void {
         if ((div ^ self.PrevDiv) & ~div & 0x10 > 0) blk: {
             self.Timer +%= 1;
             self.info_count_frame += 1;
-            break :blk FrameSequence.LUT[self.Timer];
+            break :blk .calc(self.Timer);
         } else .none;
 
     self.VP1.tick(fs);
@@ -153,7 +148,6 @@ pub fn VoicePulse(use_sweep: bool) type {
             return self.Volume * DutyCycleLUT[self.DutyCycle][self.Period.Phase];
         }
 
-        // FIXME: confirm whether write-only bits should be read as 1s or 0s
         pub fn read(self: *VoicePulseT, index: u16) u8 {
             return switch (index) {
                 0 => if (use_sweep) self.Sweep.read() else 0xFF,
@@ -176,7 +170,7 @@ pub fn VoicePulse(use_sweep: bool) type {
                 3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
                 4 => {
                     self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
-                    self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
+                    self.Length.Enable = value & MASK_LEN_ENABLE > 0;
                     if (value & MASK_TRIGGER > 0) self.trigger();
                 },
                 else => unreachable,
@@ -249,7 +243,7 @@ pub const VoiceWave = struct {
             3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
             4 => {
                 self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
-                self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
+                self.Length.Enable = value & MASK_LEN_ENABLE > 0;
                 if (value & MASK_TRIGGER > 0) self.trigger();
             },
             else => unreachable,
@@ -295,7 +289,6 @@ pub const VoiceNoise = struct {
         return self.Volume * @as(u1, @truncate(self.LFSR.Shifter));
     }
 
-    // FIXME: confirm whether write-only bits should be read as 1s or 0s
     pub fn read(self: *VoiceNoise, index: u16) u8 {
         return switch (index) {
             0, 1 => 0xFF, // nothing in NR40, length timer write-only
@@ -309,12 +302,11 @@ pub const VoiceNoise = struct {
     pub fn write(self: *VoiceNoise, index: u16, value: u8) void {
         switch (index) {
             0 => {}, // nothing in NR40
-            // TODO: turn DAC off if NR12 bits 3-7 all 0 on write
             1 => self.Length.update_length(@truncate(value)),
             2 => self.Envelope.write(value),
             3 => self.LFSR.write(value),
             4 => {
-                self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
+                self.Length.Enable = value & MASK_LEN_ENABLE > 0;
                 if (value & MASK_TRIGGER > 0) self.trigger();
             },
             else => unreachable,
@@ -332,14 +324,14 @@ pub const Sweep = struct {
     pub const Register = packed struct(u8) {
         Shift: u3,
         Direction: u1,
-        Period: u3, // NOTE: not re-read by hardware until sweep iteration completes, or channel triggered
+        Period: u3,
         ___1: u1,
     };
 
     pub const init = std.mem.zeroes(Sweep);
 
     pub fn tick(self: *Sweep, fs: FrameSequence, ch_frequency: *u11, ch_enable: *bool) void {
-        if ((fs.S == 0) | !self.Enabled) return;
+        if (!fs.Swp | !self.Enabled) return;
 
         // FIXME: confirm this happens every sequencer tick, or only on an iteration.
         //  gbdev and pandocs are inconsistent about what part of the procedure this
@@ -405,7 +397,7 @@ pub fn Length(bits: u16) type {
         pub const init = std.mem.zeroes(LengthT);
 
         pub fn tick(self: *LengthT, fs: FrameSequence, ch_enable: *bool) void {
-            if (fs.L > 0 and self.Enable and self.Timer > 0) {
+            if (fs.Len and self.Enable and self.Timer > 0) {
                 self.Timer -= 1;
                 if (self.Timer == 0) ch_enable.* = false;
             }
@@ -438,7 +430,7 @@ pub const Envelope = struct {
     pub const init = std.mem.zeroes(Envelope);
 
     pub fn tick(self: *Envelope, fs: FrameSequence, ch_volume: *u4) void {
-        if (fs.E > 0 and self.R.Period != 0) {
+        if (fs.Env and self.R.Period != 0) {
             self.Timer -|= 1;
             if (self.Timer == 0) {
                 self.Timer = self.R.Period;
