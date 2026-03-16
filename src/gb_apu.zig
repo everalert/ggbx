@@ -14,8 +14,8 @@ mem: *Memory,
 Timer: u3,
 
 Control: MasterControl,
-VP1: VoicePulse,
-VP2: VoicePulse,
+VP1: VoicePulse(true),
+VP2: VoicePulse(false),
 VWv: VoiceWave,
 VNs: VoiceNoise,
 
@@ -55,10 +55,10 @@ pub fn init(mem: *Memory) APU {
         .mem = mem,
         .Timer = 0,
         .Control = @bitCast(@as(u24, 0)),
-        .VP1 = .init(true),
-        .VP2 = .init(false),
-        .VWv = .init(),
-        .VNs = .init(),
+        .VP1 = .init,
+        .VP2 = .init,
+        .VWv = .init,
+        .VNs = .init,
         .info_count_frame = 0,
         .info_frame_start_div = 0,
     };
@@ -93,7 +93,7 @@ pub fn sample(self: *APU) struct { L: f32, R: f32 } {
     if (self.VP2.dac_enabled()) s += sample_to_f32(self.VP2.sample());
     if (self.VWv.dac_enabled()) s += sample_to_f32(self.VWv.sample());
     if (self.VNs.dac_enabled()) s += sample_to_f32(self.VNs.sample());
-    return .{ .L = s / 16, .R = s / 16 }; // s/16 to roughly match pre-f32 volume levels
+    return .{ .L = s / 16, .R = s / 16 }; // NOTE: for now, s/16 to roughly match pre-f32 volume levels
 }
 
 /// 0..15 -> -1.0..+1.0
@@ -101,92 +101,92 @@ fn sample_to_f32(s: u4) f32 {
     return @as(f32, @floatFromInt(s)) * 2 / 15.0 - 1.0;
 }
 
-// FIXME: possibly use metaprogramming to comptime switch on enabling sweep register/functionality
-pub const VoicePulse = struct {
-    Enable: bool,
-    Volume: u4,
-    Period: Period(3), // phase = duty cycle step
-    Sweep: Sweep,
-    Length: Length(6),
-    Envelope: Envelope,
-    DutyCycle: u2,
+pub fn VoicePulse(use_sweep: bool) type {
+    return struct {
+        const VoicePulseT = @This();
 
-    const DutyCycleLUT = [4][8]u1{
-        [8]u1{ 0, 0, 0, 0, 0, 0, 0, 1 },
-        [8]u1{ 1, 0, 0, 0, 0, 0, 0, 1 },
-        [8]u1{ 1, 0, 0, 0, 0, 1, 1, 1 },
-        [8]u1{ 0, 1, 1, 1, 1, 1, 1, 0 },
-    };
+        Enable: bool,
+        Volume: u4,
+        Period: Period(3), // phase = duty cycle step
+        Sweep: if (use_sweep) Sweep else void,
+        Length: Length(6),
+        Envelope: Envelope,
+        DutyCycle: u2,
 
-    pub fn init(use_sweep: bool) VoicePulse {
-        _ = use_sweep;
-        return VoicePulse{
+        const DutyCycleLUT = [4][8]u1{
+            [8]u1{ 0, 0, 0, 0, 0, 0, 0, 1 },
+            [8]u1{ 1, 0, 0, 0, 0, 0, 0, 1 },
+            [8]u1{ 1, 0, 0, 0, 0, 1, 1, 1 },
+            [8]u1{ 0, 1, 1, 1, 1, 1, 1, 0 },
+        };
+
+        pub const init = VoicePulseT{
             .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
             .Period = .init,
             .Volume = 0,
-            .Sweep = .init,
+            .Sweep = if (use_sweep) .init,
             .Length = .init,
             .Envelope = .init,
             .DutyCycle = 0,
         };
-    }
 
-    // t-cycles; should be DIV-APU cycles, need to fix Period
-    pub fn tick(self: *VoicePulse, fs: FrameSequence) void {
-        _ = self.Period.tick(fs);
-        self.Length.tick(fs, &self.Enable);
-        self.Envelope.tick(fs, &self.Volume);
-        //if (self.SweepFunctionalityEnabled) self.Sweep.tick(fs);
-    }
-
-    pub fn dac_enabled(self: *VoicePulse) bool {
-        return (self.Envelope.R.Direction > 0) | (self.Envelope.R.Initial > 0);
-    }
-
-    fn trigger(self: *VoicePulse) void {
-        self.Enable = self.dac_enabled();
-        self.Period.trigger(false);
-        self.Length.trigger();
-        self.Envelope.trigger(&self.Volume);
-        //self.Sweep.trigger();
-    }
-
-    pub fn sample(self: *VoicePulse) u4 {
-        if (!self.Enable) return DISABLED_SOUND_SAMPLE;
-        return self.Volume * DutyCycleLUT[self.DutyCycle][self.Period.Phase];
-    }
-
-    // FIXME: confirm whether write-only bits should be read as 1s or 0s
-    pub fn read(self: *VoicePulse, index: u16) u8 {
-        return switch (index) {
-            0 => self.Sweep.read(),
-            1 => (@as(u8, self.DutyCycle) << 6) | 0x3F, // length timer write-only
-            2 => self.Envelope.read(),
-            3 => 0xFF, // frequency write-only
-            4 => 0xBF | (@as(u8, 0x40) * @intFromBool(self.Length.Enable)), // trigger and frequency write-only
-            else => unreachable,
-        };
-    }
-
-    pub fn write(self: *VoicePulse, index: u16, value: u8) void {
-        switch (index) {
-            0 => self.Sweep.write(value),
-            // TODO: turn DAC off if NR12 bits 3-7 all 0 on write
-            1 => {
-                self.DutyCycle = @truncate(value >> 6);
-                self.Length.update_length(@truncate(value));
-            },
-            2 => self.Envelope.write(value),
-            3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
-            4 => {
-                self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
-                self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
-                if (value & MASK_TRIGGER > 0) self.trigger();
-            },
-            else => unreachable,
+        // t-cycles; should be DIV-APU cycles, need to fix Period
+        pub fn tick(self: *VoicePulseT, fs: FrameSequence) void {
+            _ = self.Period.tick(fs);
+            self.Length.tick(fs, &self.Enable);
+            self.Envelope.tick(fs, &self.Volume);
+            // FIXME: Sweep before or after Period tick? does it matter?
+            if (use_sweep) self.Sweep.tick(fs, &self.Period.Frequency, &self.Enable);
         }
-    }
-};
+
+        pub fn dac_enabled(self: *VoicePulseT) bool {
+            return (self.Envelope.R.Direction > 0) | (self.Envelope.R.Initial > 0);
+        }
+
+        fn trigger(self: *VoicePulseT) void {
+            self.Enable = self.dac_enabled();
+            self.Period.trigger(false);
+            self.Length.trigger();
+            self.Envelope.trigger(&self.Volume);
+            if (use_sweep) self.Sweep.trigger(self.Period.Frequency, &self.Enable);
+        }
+
+        pub fn sample(self: *VoicePulseT) u4 {
+            if (!self.Enable) return DISABLED_SOUND_SAMPLE;
+            return self.Volume * DutyCycleLUT[self.DutyCycle][self.Period.Phase];
+        }
+
+        // FIXME: confirm whether write-only bits should be read as 1s or 0s
+        pub fn read(self: *VoicePulseT, index: u16) u8 {
+            return switch (index) {
+                0 => if (use_sweep) self.Sweep.read() else 0xFF,
+                1 => (@as(u8, self.DutyCycle) << 6) | 0x3F, // length timer write-only
+                2 => self.Envelope.read(),
+                3 => 0xFF, // frequency write-only
+                4 => 0xBF | (@as(u8, 0x40) * @intFromBool(self.Length.Enable)), // trigger and frequency write-only
+                else => unreachable,
+            };
+        }
+
+        pub fn write(self: *VoicePulseT, index: u16, value: u8) void {
+            switch (index) {
+                0 => if (use_sweep) self.Sweep.write(value),
+                1 => {
+                    self.DutyCycle = @truncate(value >> 6);
+                    self.Length.update_length(@truncate(value));
+                },
+                2 => self.Envelope.write(value),
+                3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
+                4 => {
+                    self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
+                    self.Length.Enable = value & MASK_LENGTH_ENABLE > 0;
+                    if (value & MASK_TRIGGER > 0) self.trigger();
+                },
+                else => unreachable,
+            }
+        }
+    };
+}
 
 // TODO: "obscure behaviour" wrt wave-ram memory accesses when the wave channel
 //  is enabled vs disabled (and DMG vs non-DMG)
@@ -199,17 +199,15 @@ pub const VoiceWave = struct {
     Length: Length(8),
     RAM: [0x10]u8,
 
-    pub fn init() VoiceWave {
-        return VoiceWave{
-            .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
-            .DACEnable = true, // FIXME: confirm whether DAC initially enabled or disabled
-            .BufferedSample = 0,
-            .VolumeShift = 0,
-            .Period = .init,
-            .Length = .init,
-            .RAM = std.mem.zeroes([0x10]u8),
-        };
-    }
+    pub const init = VoiceWave{
+        .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
+        .DACEnable = true, // FIXME: confirm whether DAC initially enabled or disabled
+        .BufferedSample = 0,
+        .VolumeShift = 0,
+        .Period = .init,
+        .Length = .init,
+        .RAM = std.mem.zeroes([0x10]u8),
+    };
 
     // t-cycles; should be DIV-APU cycles, need to change Period
     pub fn tick(self: *VoiceWave, fs: FrameSequence) void {
@@ -269,15 +267,13 @@ pub const VoiceNoise = struct {
     Envelope: Envelope,
     LFSR: LFSR,
 
-    pub fn init() VoiceNoise {
-        return VoiceNoise{
-            .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
-            .Volume = 0,
-            .Length = .init,
-            .Envelope = .init,
-            .LFSR = .init,
-        };
-    }
+    pub const init = VoiceNoise{
+        .Enable = false, // FIXME: confirm whether channels are initially enabled or disabled
+        .Volume = 0,
+        .Length = .init,
+        .Envelope = .init,
+        .LFSR = .init,
+    };
 
     // t-cycles; should be DIV-APU cycles, need to fix Period and LFSR
     pub fn tick(self: *VoiceNoise, fs: FrameSequence) void {
@@ -331,53 +327,70 @@ pub const VoiceNoise = struct {
 
 /// NR10
 pub const Sweep = struct {
-    R: packed struct(u8) {
+    Timer: usize,
+    Enabled: bool,
+    StoredFrequency: u11,
+    R: Register,
+
+    pub const Register = packed struct(u8) {
         Shift: u3,
         Direction: u1,
         Period: u3, // NOTE: not re-read by hardware until sweep iteration completes, or channel triggered
         ___1: u1,
-    },
+    };
 
     pub const init = std.mem.zeroes(Sweep);
 
-    pub fn tick(self: *Sweep, fs: FrameSequence) void {
-        _ = self;
-        _ = fs;
-        //if (fs.S > 0 and self.SweepEnabled and self.SweepPeriod > 0) sweep: {
-        //    const sweep_iter_value = self.R.Frequency / (@as(u11, 1) << self.R.SweepShift);
-        //    if (self.R.SweepDirection == 0 and 0x7FF - self.R.Frequency < sweep_iter_value) {
-        //        self.Enable = false;
-        //        break :sweep;
-        //    }
-        //    self.SweepTimer +%= 1;
-        //    if (self.SweepTimer == 0) {
-        //        self.SweepPeriod = self.R.SweepPeriod;
-        //        // yes, 0 is positive even though volume direction 0 is negative
-        //        switch (self.R.SweepDirection) {
-        //            0 => self.R.Frequency +|= sweep_iter_value,
-        //            1 => self.R.Frequency -|= sweep_iter_value,
-        //        }
-        //        self.reset_frequency_timer();
-        //    }
-        //}
+    pub fn tick(self: *Sweep, fs: FrameSequence, ch_frequency: *u11, ch_enable: *bool) void {
+        if ((fs.S == 0) | !self.Enabled) return;
+
+        // FIXME: confirm this happens every sequencer tick, or only on an iteration.
+        //  gbdev and pandocs are inconsistent about what part of the procedure this
+        //  happens in
+        const next_f = self.frequency_next();
+        if (overflow_check(next_f, ch_enable)) return;
+
+        if (self.R.Period == 0) return;
+
+        self.Timer -= 1;
+        if (self.Timer > 0) return;
+        self.Timer = self.R.Period;
+
+        self.StoredFrequency = @truncate(next_f);
+        ch_frequency.* = @truncate(next_f);
+
+        _ = overflow_check(self.frequency_next(), ch_enable);
     }
 
-    pub fn trigger(self: *Sweep) void {
-        _ = self;
-        //// sweep
-        //if (self.SweepFunctionalityEnabled) {
-        //    self.SweepFrequency = self.R.Frequency;
-        //    self.SweepTimer = 0;
-        //    self.SweepEnabled = self.R.SweepPeriod != 0 or self.R.SweepShift != 0;
-        //    if (self.R.SweepShift != 0) _ = 0; // FIXME: calc stuff
-        //}
+    pub fn trigger(self: *Sweep, ch_frequency: u11, ch_enable: *bool) void {
+        self.StoredFrequency = ch_frequency;
+        self.Timer = self.R.Period;
+        self.Enabled = (self.R.Period != 0) | (self.R.Shift != 0);
+        if (self.R.Shift != 0) _ = overflow_check(self.frequency_next(), ch_enable);
+    }
+
+    fn frequency_next(self: *Sweep) u12 {
+        return switch (self.R.Direction) {
+            0 => @as(u12, self.StoredFrequency) + (self.StoredFrequency >> self.R.Shift),
+            1 => @as(u12, self.StoredFrequency) - (self.StoredFrequency >> self.R.Shift),
+        };
+    }
+
+    // @return      channel disable was triggered
+    fn overflow_check(next_f: u12, ch_enable: *bool) bool {
+        const disable = next_f >= 2048;
+        ch_enable.* &= !disable;
+        return disable;
     }
 
     pub fn read(self: *const Sweep) u8 {
         return @bitCast(self.R);
     }
 
+    // FIXME: unsure if timer is set on any write, or only if going from period 0 to non-0
     pub fn write(self: *Sweep, value: u8) void {
+        const next: Register = @bitCast(value);
+        self.Timer = next.Period;
         self.R = @bitCast(value);
     }
 };
