@@ -166,7 +166,10 @@ pub fn VoicePulse(use_sweep: bool) type {
                     self.DutyCycle = @truncate(value >> 6);
                     self.Length.update_length(@truncate(value));
                 },
-                2 => self.Envelope.write(value),
+                2 => {
+                    self.Envelope.write(value);
+                    self.Enable &= self.dac_enabled();
+                },
                 3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
                 4 => {
                     self.Period.Frequency = (self.Period.Frequency & 0xFF) | (@as(u11, value & 0b111) << 8);
@@ -237,7 +240,10 @@ pub const VoiceWave = struct {
 
     pub fn write(self: *VoiceWave, index: u16, value: u8) void {
         switch (index) {
-            0 => self.DACEnable = value & MASK_DAC_ENABLE > 0,
+            0 => {
+                self.DACEnable = value & MASK_DAC_ENABLE > 0;
+                self.Enable &= self.dac_enabled();
+            },
             2 => self.VolumeShift = @truncate(value >> 5),
             1 => self.Length.update_length(value),
             3 => self.Period.Frequency = (self.Period.Frequency & 0x700) | value,
@@ -303,7 +309,10 @@ pub const VoiceNoise = struct {
         switch (index) {
             0 => {}, // nothing in NR40
             1 => self.Length.update_length(@truncate(value)),
-            2 => self.Envelope.write(value),
+            2 => {
+                self.Envelope.write(value);
+                self.Enable &= self.dac_enabled();
+            },
             3 => self.LFSR.write(value),
             4 => {
                 self.Length.Enable = value & MASK_LEN_ENABLE > 0;
