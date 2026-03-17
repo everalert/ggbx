@@ -4,6 +4,7 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
+const Addr = @import("gb_addr.zig");
 const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
@@ -70,7 +71,7 @@ fn ram_size(rom: []const u8) u24 {
 }
 
 // NOTE: "battery" means the ram is also a savefile
-//                                                   MBC                          RAM   BAT   RMBL  RTC
+///                                                  MBC                          RAM   BAT   RMBL  RTC
 fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController, bool, bool, bool, bool } {
     return switch (rom[0x147]) {
         0x00 => .{ &NoMBC, false, false, false, false },
@@ -108,13 +109,13 @@ const BusVtbl: BusIOVTable = .{
 };
 
 fn bus_read(b: *BusIO, addr: u16) u8 {
-    assert(addr < 0x8000 or (addr >= 0xA000 and addr < 0xC000));
+    assert(addr < Addr.VRAM or (addr >= Addr.CRAM and addr <= Addr.CRAM_END));
     const self: *Cart = @alignCast(@fieldParentPtr("bus", b));
     return self.mbc.read(self, addr);
 }
 
 fn bus_write(b: *BusIO, addr: u16, value: u8) void {
-    assert(addr < 0x8000 or (addr >= 0xA000 and addr < 0xC000));
+    assert(addr < Addr.VRAM or (addr >= Addr.CRAM and addr <= Addr.CRAM_END));
     const self: *Cart = @alignCast(@fieldParentPtr("bus", b));
     self.mbc.write(self, addr, value);
 }
@@ -140,7 +141,7 @@ fn no_mbc_tick(_: *Cart) void {
 }
 
 fn no_mbc_read(c: *Cart, addr: u16) u8 {
-    if (addr >= 0x8000) return 0xFF;
+    if (addr >= Addr.VRAM) return 0xFF;
     return c.rom[addr];
 }
 
@@ -161,11 +162,11 @@ const MBC1_MODE = 3;
 
 fn mbc1_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
-        0x0000...0x3FFF,
+        Addr.ROM0...Addr.ROM0_END,
         => c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] * c.data[MBC1_MODE] + addr) % c.rom.len],
-        0x4000...0x7FFF,
+        Addr.ROM1...Addr.ROM1_END,
         => c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] + @as(u21, 0x4000) * c.data[MBC1_BANK1] + (addr & 0x3FFF)) % c.rom.len],
-        0xA000...0xBFFF,
+        Addr.CRAM...Addr.CRAM_END,
         => blk: {
             // TODO: no ram or disabled ram returns undefined values; decide whether
             //  there is a better value to return here than always 0xFF
@@ -181,11 +182,11 @@ fn mbc1_read(c: *Cart, addr: u16) u8 {
 
 fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
     switch (addr) {
-        0x0000...0x1FFF => c.data[MBC1_RAMG] = value & 0x0F,
-        0x2000...0x3FFF => c.data[MBC1_BANK1] = @max(value & 0x1F, 1),
-        0x4000...0x5FFF => c.data[MBC1_BANK2] = value & 0x03,
-        0x6000...0x7FFF => c.data[MBC1_MODE] = value & 0x01,
-        0xA000...0xBFFF => {
+        Addr.ROM0A...Addr.ROM0A_END => c.data[MBC1_RAMG] = value & 0x0F,
+        Addr.ROM0B...Addr.ROM0B_END => c.data[MBC1_BANK1] = @max(value & 0x1F, 1),
+        Addr.ROM1A...Addr.ROM1A_END => c.data[MBC1_BANK2] = value & 0x03,
+        Addr.ROM1B...Addr.ROM1B_END => c.data[MBC1_MODE] = value & 0x01,
+        Addr.CRAM...Addr.CRAM_END => {
             if (c.ram.len == 0 or c.data[MBC1_RAMG] != 0b1010) return;
 
             const bank_offset = @as(u16, 0x2000) * c.data[MBC1_BANK2] * c.data[MBC1_MODE];
@@ -209,9 +210,10 @@ const MBC2_ROMB = 1;
 
 fn mbc2_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
-        0x0000...0x3FFF => c.rom[addr],
-        0x4000...0x7FFF => c.rom[(@as(usize, 0x4000) * c.data[MBC2_ROMB] + (addr & 0x3FFF)) % c.rom.len],
-        0xA000...0xBFFF => {
+        Addr.ROM0...Addr.ROM0_END => c.rom[addr],
+        Addr.ROM1...Addr.ROM1_END,
+        => c.rom[(@as(usize, 0x4000) * c.data[MBC2_ROMB] + (addr & 0x3FFF)) % c.rom.len],
+        Addr.CRAM...Addr.CRAM_END => {
             // TODO: disabled ram returns undefined values, and accessed ram is
             //  undefined in the upper bits; decide whether there is a better
             //  value to return here than always 0xFx/0xFF
@@ -224,12 +226,12 @@ fn mbc2_read(c: *Cart, addr: u16) u8 {
 
 fn mbc2_write(c: *Cart, addr: u16, value: u8) void {
     switch (addr) {
-        0x0000...0x3FFF => switch (@as(u1, @truncate((addr & 0x100) >> 8))) {
+        Addr.ROM0...Addr.ROM0_END => switch (@as(u1, @truncate((addr & 0x100) >> 8))) {
             0 => c.data[MBC2_RAMG] = value & 0x0F,
             1 => c.data[MBC2_ROMB] = @max(value & 0x0F, 1),
         },
-        0x4000...0x7FFF => {}, // FIXME: confirm do nothing here
-        0xA000...0xBFFF => {
+        Addr.ROM1...Addr.ROM1_END => {}, // FIXME: confirm do nothing here
+        Addr.CRAM...Addr.CRAM_END => {
             if (c.ram.len == 0 or c.data[MBC2_RAMG] != 0b1010) return;
             c.ram[addr & 0x1FF] = value & 0x0F; // 4-bit ram
         },
@@ -292,12 +294,12 @@ fn mbc3_tick(c: *Cart) void {
     if (rtc.D == 0) rtc.Carry = true;
 }
 
-// FIXME: impl mbc3; current contents copied from mbc1
 fn mbc3_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
-        0x0000...0x3FFF => c.rom[addr],
-        0x4000...0x7FFF => c.rom[(@as(usize, 0x4000) * c.data[MBC3_ROMB] + (addr & 0x3FFF)) % c.rom.len],
-        0xA000...0xBFFF => blk: switch (c.data[MBC3_RAMB]) {
+        Addr.ROM0...Addr.ROM0_END => c.rom[addr],
+        Addr.ROM1...Addr.ROM1_END,
+        => c.rom[(@as(usize, 0x4000) * c.data[MBC3_ROMB] + (addr & 0x3FFF)) % c.rom.len],
+        Addr.CRAM...Addr.CRAM_END => blk: switch (c.data[MBC3_RAMB]) {
             0x00...0x03 => {
                 // TODO: no ram or disabled ram returns undefined values; decide
                 //  whether there is a better value to return here than always 0xFF
@@ -311,13 +313,12 @@ fn mbc3_read(c: *Cart, addr: u16) u8 {
     };
 }
 
-// FIXME: impl mbc3; current contents copied from mbc1
 fn mbc3_write(c: *Cart, addr: u16, value: u8) void {
     switch (addr) {
-        0x0000...0x1FFF => c.data[MBC3_RAMG] = value & 0x0F,
-        0x2000...0x3FFF => c.data[MBC3_ROMB] = @max(value & 0x7F, 1),
-        0x4000...0x5FFF => c.data[MBC3_RAMB] = value & 0x0F,
-        0x6000...0x7FFF => {
+        Addr.ROM0A...Addr.ROM0A_END => c.data[MBC3_RAMG] = value & 0x0F,
+        Addr.ROM0B...Addr.ROM0B_END => c.data[MBC3_ROMB] = @max(value & 0x7F, 1),
+        Addr.ROM1A...Addr.ROM1A_END => c.data[MBC3_RAMB] = value & 0x0F,
+        Addr.ROM1B...Addr.ROM1B_END => {
             if (c.data[MBC3_RLAT] == 0 and value == 1) {
                 c.data[MBC3_LAT_RTCS] = c.data[MBC3_RTCS];
                 c.data[MBC3_LAT_RTCM] = c.data[MBC3_RTCM];
@@ -327,7 +328,7 @@ fn mbc3_write(c: *Cart, addr: u16, value: u8) void {
             }
             c.data[MBC3_RLAT] = value;
         },
-        0xA000...0xBFFF => {
+        Addr.CRAM...Addr.CRAM_END => {
             switch (c.data[MBC3_RAMB]) {
                 0x00...0x03 => {
                     if (c.ram.len == 0 or c.data[MBC3_RAMG] != 0b1010) return;
@@ -354,10 +355,10 @@ const MBC5_RAMB = 3;
 
 fn mbc5_read(c: *Cart, addr: u16) u8 {
     return switch (addr) {
-        0x0000...0x3FFF => c.rom[addr],
-        0x4000...0x7FFF,
+        Addr.ROM0...Addr.ROM0_END => c.rom[addr],
+        Addr.ROM1...Addr.ROM1_END,
         => c.rom[(@as(u23, 0x400000) * c.data[MBC5_ROMB1] + @as(u23, 0x4000) * c.data[MBC5_ROMB0] + (addr & 0x3FFF)) % c.rom.len],
-        0xA000...0xBFFF => blk: {
+        Addr.CRAM...Addr.CRAM_END => blk: {
             // TODO: no ram or disabled ram returns undefined values; decide whether
             //  there is a better value to return here than always 0xFF
             if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) break :blk 0xFF;
@@ -370,12 +371,12 @@ fn mbc5_read(c: *Cart, addr: u16) u8 {
 
 fn mbc5_write(c: *Cart, addr: u16, value: u8) void {
     switch (addr) {
-        0x0000...0x1FFF => c.data[MBC5_RAMG] = value,
-        0x2000...0x2FFF => c.data[MBC5_ROMB0] = value,
-        0x3000...0x3FFF => c.data[MBC5_ROMB1] = value & 0x01,
-        0x4000...0x5FFF => c.data[MBC5_RAMB] = value & 0x0F,
-        0x6000...0x7FFF => {}, // unmapped for write
-        0xA000...0xBFFF => {
+        Addr.ROM0AA...Addr.ROM0AA_END => c.data[MBC5_RAMG] = value,
+        Addr.ROM0BA...Addr.ROM0BA_END => c.data[MBC5_ROMB0] = value,
+        Addr.ROM0BB...Addr.ROM0BB_END => c.data[MBC5_ROMB1] = value & 0x01,
+        Addr.ROM1A...Addr.ROM1A_END => c.data[MBC5_RAMB] = value & 0x0F,
+        Addr.ROM1B...Addr.ROM1B_END => {}, // unmapped for write
+        Addr.CRAM...Addr.CRAM_END => {
             if (c.ram.len == 0 or c.data[MBC5_RAMG] != 0b1010) return;
             const bank_addr = (@as(u16, c.data[MBC5_RAMB]) << 13) + (addr & 0x1FFF);
             c.ram[bank_addr % c.ram.len] = value;

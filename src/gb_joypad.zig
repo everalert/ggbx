@@ -18,6 +18,7 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
+const Addr = @import("gb_addr.zig");
 const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
@@ -106,7 +107,7 @@ pub const BusVtbl: BusIOVTable = .{
 };
 
 fn bus_read(b: *BusIO, addr: u16) u8 {
-    assert(addr == 0xFF00);
+    assert(addr == Addr.JOYP);
     const self: *Joypad = @alignCast(@fieldParentPtr("bus", b));
     var keys: u4 = 0;
     if (self.select_btn) keys |= self.vtbl.get_btn(self);
@@ -115,7 +116,7 @@ fn bus_read(b: *BusIO, addr: u16) u8 {
 }
 
 fn bus_write(b: *BusIO, addr: u16, value: u8) void {
-    assert(addr == 0xFF00);
+    assert(addr == Addr.JOYP);
     const self: *Joypad = @alignCast(@fieldParentPtr("bus", b));
     const byte: IOByte = @bitCast(value);
     self.select_pad = !byte.SelectPad;

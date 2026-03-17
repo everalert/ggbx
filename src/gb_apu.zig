@@ -4,6 +4,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 const panic = std.debug.panic;
 
+const Addr = @import("gb_addr.zig");
 const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
@@ -62,7 +63,7 @@ pub fn init(mem: *Memory) APU {
 
 // t-cycles
 pub fn tick(self: *APU) void {
-    const div = self.mem.read(0xFF04);
+    const div = self.mem.read(Addr.DIV);
     defer self.PrevDiv = div;
 
     // 512Hz; TODO: should be bit 6 in double-speed mode (CGB)
@@ -207,7 +208,7 @@ pub const VoiceWave = struct {
     pub fn tick(self: *VoiceWave, fs: FrameSequence) void {
         if (self.Period.tick(fs)) {
             // upper nibble first, so sample2->sample1 bit order
-            const s = self.RAM[self.Period.Phase / 2];
+            const s = self.RAM[self.Period.Phase >> 1];
             self.BufferedSample = if (self.Period.Phase % 2 == 0) @truncate(s >> 4) else @truncate(s);
         }
         self.Length.tick(fs, &self.Enable);
@@ -639,30 +640,31 @@ const BusVtbl: BusIOVTable = .{
 // FIXME: confirm packed structs play nice with asBytes here
 
 fn bus_read(b: *BusIO, addr: u16) u8 {
-    assert((addr >= 0xFF10 and addr <= 0xFF26) or (addr >= 0xFF30 and addr < 0xFF40));
+    assert((addr >= Addr.NR10 and addr <= Addr.NR52) or (addr >= Addr.WAVE and addr <= Addr.WAVE_END));
     const self: *APU = @alignCast(@fieldParentPtr("bus", b));
+
     return switch (addr) {
-        0xFF10...0xFF14 => self.VP1.read(addr - 0xFF10),
-        0xFF15...0xFF19 => self.VP2.read(addr - 0xFF15),
-        0xFF1A...0xFF1E => self.VWv.read(addr - 0xFF1A),
-        0xFF1F...0xFF23 => self.VNs.read(addr - 0xFF1F),
-        0xFF24...0xFF26 => std.mem.asBytes(&self.Control)[addr - 0xFF24],
-        0xFF30...0xFF3F => self.VWv.RAM[addr - 0xFF30],
+        Addr.NR10...Addr.NR14 => self.VP1.read(addr - Addr.NR10),
+        Addr.NR20...Addr.NR24 => self.VP2.read(addr - Addr.NR20),
+        Addr.NR30...Addr.NR34 => self.VWv.read(addr - Addr.NR30),
+        Addr.NR40...Addr.NR44 => self.VNs.read(addr - Addr.NR40),
+        Addr.NR50...Addr.NR52 => std.mem.asBytes(&self.Control)[addr - Addr.NR50],
+        Addr.WAVE...Addr.WAVE_END => self.VWv.RAM[addr - Addr.WAVE],
         else => unreachable,
     };
 }
 
-// TODO: respect read-only bytes/bits
 fn bus_write(b: *BusIO, addr: u16, value: u8) void {
-    assert((addr >= 0xFF10 and addr <= 0xFF26) or (addr >= 0xFF30 and addr < 0xFF40));
+    assert((addr >= Addr.NR10 and addr <= Addr.NR52) or (addr >= Addr.WAVE and addr <= Addr.WAVE_END));
     const self: *APU = @alignCast(@fieldParentPtr("bus", b));
+
     switch (addr) {
-        0xFF10...0xFF14 => self.VP1.write(addr - 0xFF10, value),
-        0xFF15...0xFF19 => self.VP2.write(addr - 0xFF15, value),
-        0xFF1A...0xFF1E => self.VWv.write(addr - 0xFF1A, value),
-        0xFF1F...0xFF23 => self.VNs.write(addr - 0xFF1F, value),
-        0xFF24...0xFF26 => std.mem.asBytes(&self.Control)[addr - 0xFF24] = value,
-        0xFF30...0xFF3F => self.VWv.RAM[addr - 0xFF30] = value,
+        Addr.NR10...Addr.NR14 => self.VP1.write(addr - Addr.NR10, value),
+        Addr.NR20...Addr.NR24 => self.VP2.write(addr - Addr.NR20, value),
+        Addr.NR30...Addr.NR34 => self.VWv.write(addr - Addr.NR30, value),
+        Addr.NR40...Addr.NR44 => self.VNs.write(addr - Addr.NR40, value),
+        Addr.NR50...Addr.NR52 => std.mem.asBytes(&self.Control)[addr - Addr.NR50] = value,
+        Addr.WAVE...Addr.WAVE_END => self.VWv.RAM[addr - Addr.WAVE] = value,
         else => unreachable,
     }
 }

@@ -4,6 +4,7 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
+const Addr = @import("gb_addr.zig");
 const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
@@ -65,27 +66,29 @@ const BusVtbl: BusIOVTable = .{
 };
 
 fn bus_read(b: *BusIO, addr: u16) u8 {
-    assert(addr >= 0xFF04);
-    assert(addr <= 0xFF07);
+    assert(addr >= Addr.DIV);
+    assert(addr <= Addr.TAC);
     const self: *Timer = @alignCast(@fieldParentPtr("bus", b));
+
     return switch (addr) {
-        0xFF04 => @truncate(self.timer >> 8),
-        0xFF05 => self.TIMA,
-        0xFF06 => self.TMA,
-        0xFF07 => @bitCast(self.TAC),
+        Addr.DIV => @truncate(self.timer >> 8),
+        Addr.TIMA => self.TIMA,
+        Addr.TMA => self.TMA,
+        Addr.TAC => @bitCast(self.TAC),
         else => unreachable,
     };
 }
 
 fn bus_write(b: *BusIO, addr: u16, value: u8) void {
-    assert(addr >= 0xFF04);
-    assert(addr <= 0xFF07);
+    assert(addr >= Addr.DIV);
+    assert(addr <= Addr.TAC);
     const self: *Timer = @alignCast(@fieldParentPtr("bus", b));
+
     switch (addr) {
-        0xFF04 => self.timer = 0, // writing resets DIV
-        0xFF05 => self.TIMA = value,
-        0xFF06 => self.TMA = value,
-        0xFF07 => self.TAC = @bitCast(value),
+        Addr.DIV => self.timer = 0, // writing resets DIV
+        Addr.TIMA => self.TIMA = value,
+        Addr.TMA => self.TMA = value,
+        Addr.TAC => self.TAC = @bitCast(value),
         else => unreachable,
     }
 }

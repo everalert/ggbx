@@ -9,6 +9,7 @@ const std = @import("std");
 const panic = std.debug.panic;
 const assert = std.debug.assert;
 
+const Addr = @import("gb_addr.zig");
 const Memory = @import("gb_memory.zig");
 const BusIO = Memory.BusIO;
 const BusIOVTable = Memory.BusIO.BusIOVTable;
@@ -298,7 +299,7 @@ pub fn tick(self: *PPU) void {
             defer self.fetch_ob_oam_search_index += 1;
             var obj: Object = undefined;
             for (0..4) |i| std.mem.asBytes(&obj)[i] =
-                self.mem.read(@as(u16, 0xFE00) + self.fetch_ob_oam_search_index * 4 + @as(u16, @truncate(i)));
+                self.mem.read(Addr.OAM + self.fetch_ob_oam_search_index * 4 + @as(u16, @truncate(i)));
 
             const y1 = self.R[R_LY] + 16;
             if (self.fetch_ob_oam_data_count < 10 and obj.X > 0 and
@@ -591,47 +592,47 @@ const BusVtbl: BusIOVTable = .{
 };
 
 fn bus_read(b: *BusIO, addr: u16) u8 {
-    assert((addr >= 0x8000 and addr < 0xA000) or
-        (addr >= 0xFF40 and addr < 0xFF4C));
-    assert(addr != 0xFF46);
+    assert((addr >= Addr.VRAM and addr <= Addr.VRAM_END) or
+        (addr >= Addr.LCDC and addr <= Addr.WX));
+    assert(addr != Addr.DMA);
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     return switch (addr) {
-        0x8000...0x9FFF => if (self.ram_accessible()) self.RAM[addr - 0x8000] else 0xFF,
-        0xFF40 => @bitCast(self.LCDC),
-        0xFF41 => @bitCast(self.stat_get()),
-        0xFF42 => self.R[R_SCY],
-        0xFF43 => self.R[R_SCX],
-        0xFF44 => self.R[R_LY],
-        0xFF45 => self.R[R_LYC],
-        0xFF46 => unreachable, // manage DMA directly on the memory bus
-        0xFF47 => @bitCast(self.BGP),
-        0xFF48, 0xFF49 => @bitCast(self.OBP[addr % 2]),
-        0xFF4A => self.R[R_WY],
-        0xFF4B => self.R[R_WX],
+        Addr.VRAM...Addr.VRAM_END => if (self.ram_accessible()) self.RAM[addr - Addr.VRAM] else 0xFF,
+        Addr.LCDC => @bitCast(self.LCDC),
+        Addr.STAT => @bitCast(self.stat_get()),
+        Addr.SCY => self.R[R_SCY],
+        Addr.SCX => self.R[R_SCX],
+        Addr.LY => self.R[R_LY],
+        Addr.LYC => self.R[R_LYC],
+        Addr.DMA => unreachable, // manage DMA directly on the memory bus
+        Addr.BGP => @bitCast(self.BGP),
+        Addr.OBP0, Addr.OBP1 => @bitCast(self.OBP[addr % 2]),
+        Addr.WY => self.R[R_WY],
+        Addr.WX => self.R[R_WX],
         else => unreachable,
     };
 }
 
 fn bus_write(b: *BusIO, addr: u16, value: u8) void {
-    assert((addr >= 0x8000 and addr < 0xA000) or
-        (addr >= 0xFF40 and addr < 0xFF4C));
-    assert(addr != 0xFF46);
+    assert((addr >= Addr.VRAM and addr <= Addr.VRAM_END) or
+        (addr >= Addr.LCDC and addr <= Addr.WX));
+    assert(addr != Addr.DMA);
     const self: *PPU = @alignCast(@fieldParentPtr("bus", b));
     switch (addr) {
-        0x8000...0x9FFF => if (self.ram_accessible()) {
-            self.RAM[addr - 0x8000] = value;
+        Addr.VRAM...Addr.VRAM_END => if (self.ram_accessible()) {
+            self.RAM[addr - Addr.VRAM] = value;
         },
-        0xFF40 => self.LCDC = @bitCast(value),
-        0xFF41 => self.stat_write(value),
-        0xFF42 => self.R[R_SCY] = value,
-        0xFF43 => self.R[R_SCX] = value,
-        0xFF44 => {}, // LY is read-only
-        0xFF45 => self.R[R_LYC] = value,
-        0xFF46 => unreachable, // manage DMA directly on the memory bus
-        0xFF47 => self.BGP = @bitCast(value),
-        0xFF48, 0xFF49 => self.OBP[addr % 2] = @bitCast(value),
-        0xFF4A => self.R[R_WY] = value,
-        0xFF4B => self.R[R_WX] = value,
+        Addr.LCDC => self.LCDC = @bitCast(value),
+        Addr.STAT => self.stat_write(value),
+        Addr.SCY => self.R[R_SCY] = value,
+        Addr.SCX => self.R[R_SCX] = value,
+        Addr.LY => {}, // LY is read-only
+        Addr.LYC => self.R[R_LYC] = value,
+        Addr.DMA => unreachable, // manage DMA directly on the memory bus
+        Addr.BGP => self.BGP = @bitCast(value),
+        Addr.OBP0, Addr.OBP1 => self.OBP[addr % 2] = @bitCast(value),
+        Addr.WY => self.R[R_WY] = value,
+        Addr.WX => self.R[R_WX] = value,
         else => unreachable,
     }
 }

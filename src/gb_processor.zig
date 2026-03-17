@@ -4,6 +4,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 const panic = std.debug.panic;
 
+const Addr = @import("gb_addr.zig");
 const Instruction = @import("gb_instruction.zig");
 const Memory = @import("gb_memory.zig");
 
@@ -31,12 +32,12 @@ pub fn init(memory: *Memory) Processor {
 }
 
 fn interrupt_handle(self: *Processor) void {
-    const int_flag = self.memory.read(0xFF0F) & 0x1F;
+    const int_flag = self.memory.read(Addr.IF) & 0x1F;
     const possible_interrupts = int_flag & self.IE;
     if (self.PrefixLatched or !self.IME or possible_interrupts == 0) return;
 
     const interrupt: u3 = @truncate(@ctz(possible_interrupts)); // interrupt priority is in lsb order
-    self.memory.write(0xFF0F, int_flag & ~(@as(u8, 1) << interrupt)); // unset IF for interrupt
+    self.memory.write(Addr.IF, int_flag & ~(@as(u8, 1) << interrupt)); // unset IF for interrupt
     self.write_sp(@truncate(self.PC >> 8)); // PUSH PC
     self.write_sp(@truncate(self.PC));
     self.PC = 0x40 + @as(u16, 8) * interrupt; // CALL interrupt
@@ -50,7 +51,7 @@ fn interrupt_handle(self: *Processor) void {
 pub fn tick(self: *Processor) !void {
     // TODO: move to bus, probably? (since it controls ticking of everything)
     if (self.Stopped) {
-        if (self.memory.read(0xFF00) & 0x0F == 0b1111) return; // only cancels on input
+        if (self.memory.read(Addr.JOYP) & 0x0F == 0b1111) return; // only cancels on input
         self.Stopped = false;
     }
 
@@ -494,7 +495,7 @@ pub fn tick(self: *Processor) !void {
             self.mcycle_queue += 4;
         },
         .STOP => {
-            self.memory.write(0xFF04, 0); // STOP resets DIV
+            self.memory.write(Addr.DIV, 0); // STOP resets DIV
             self.Stopped = true;
         },
         .HALT => {
