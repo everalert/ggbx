@@ -7,12 +7,13 @@ const SDLE = @import("c.zig").SDLE;
 const SDLEP = @import("c.zig").SDLEP;
 const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 
-const Processor = @import("gb_processor.zig");
-const Memory = @import("gb_memory.zig");
+const Bus = @import("gb_bus.zig");
+const MMU = @import("gb_mmu.zig");
+const CPU = @import("gb_cpu.zig");
 const PPU = @import("gb_ppu.zig");
 const APU = @import("gb_apu.zig");
-const Timer = @import("gb_timer.zig");
 const Cart = @import("gb_cart.zig");
+const Timer = @import("gb_timer.zig");
 const Joypad = @import("gb_joypad.zig");
 
 const Video = @import("app_video.zig");
@@ -49,13 +50,15 @@ const WINDOW_W = 160 * SCREEN_SCALE;
 const WINDOW_H = 144 * SCREEN_SCALE;
 const PIXELFORMAT = c.SDL_PIXELFORMAT_RGBA8888;
 
+// FIXME: don't really like that renderer is disconnected from the stuff actually
+//  calling render functions, should actually integrate them properly, especially
+//  when moving to add UI. for now just making it fully separated because it's a
+//  bit simpler than kinda-but-fake-and-actually-not-really connected
 const Renderer = struct {
     window: *c.SDL_Window,
     renderer: *c.SDL_Renderer,
 
-    gb_video: Video,
-
-    pub fn init(video_memory: []u8, memory: *Memory) !Renderer {
+    pub fn init() !Renderer {
         var window: ?*c.SDL_Window = undefined;
         var renderer: ?*c.SDL_Renderer = undefined;
 
@@ -69,7 +72,6 @@ const Renderer = struct {
         return Renderer{
             .window = window.?,
             .renderer = renderer.?,
-            .gb_video = .init(renderer.?, video_memory, memory),
         };
     }
 
@@ -84,14 +86,17 @@ pub const App = struct {
     alloc: std.mem.Allocator,
 
     rd: Renderer,
-    input: Input,
+    video: Video,
     audio: Audio,
+    input: Input,
 
     time: i64,
     time_dt: i64,
 
-    gb_memory: Memory.StandardMemory,
-    gb_cpu: Processor,
+    gb_bus: Bus,
+    //gb_mem: MMU.StandardMemory,
+    gb_cpu: CPU,
+    gb_ppu: PPU,
     gb_apu: APU,
     gb_timer: Timer,
     gb_cart: Cart, // TODO: relocate
@@ -115,12 +120,13 @@ pub const App = struct {
         self.time = 0;
 
         self.gb_cart = .init_auto(GAME, &ERAM);
-        self.gb_cpu = .init(&self.gb_memory.memory);
-        self.gb_apu = .init(&self.gb_memory.memory);
-        self.gb_timer = .init(&self.gb_memory.memory);
-        self.gb_memory = .init(
+        self.gb_cpu = .init(&self.gb_bus.mmu);
+        self.gb_ppu = .init(&self.gb_bus.mmu);
+        self.gb_apu = .init(&self.gb_bus.mmu);
+        self.gb_timer = .init(&self.gb_bus.mmu);
+        self.gb_bus = .init(
             &self.gb_cpu,
-            &self.rd.gb_video.ppu,
+            &self.gb_ppu,
             &self.gb_apu,
             &self.gb_timer,
             &self.input.joypad,
@@ -131,16 +137,16 @@ pub const App = struct {
 
         // SDL VIDEO INIT
 
-        self.rd = Renderer.init(&MEM_VIDEO, &self.gb_memory.memory) catch |e|
-            panic("initializing RenderData failed: {t}", .{e});
-        self.audio = .init(self, &self.gb_memory.memory);
-        self.input = .init(&self.gb_memory.memory);
+        self.rd = Renderer.init() catch |e| panic("initializing RenderData failed: {t}", .{e});
+        self.audio = .init(self);
+        self.video = .init(self.rd.renderer, &MEM_VIDEO, &self.gb_ppu);
+        self.input = .init(&self.gb_bus.mmu);
 
         // TODO: option to skip boot rom by setting initial values instead of fast forward
         // FIXME: remove, for testing
         // FIXME: enabling this crashes the emulator
         // skip boot sequence for now
-        //while (self.gb_cpu.PC != 0x100) try self.gb_cpu.tick();
+        //while (self.gb_cpu.PC != 0x100) try self.gb_bus.tick();
 
         self.debug_step_enabled = false;
         self.debug_step_once = false;
@@ -175,19 +181,20 @@ pub const App = struct {
         if (self.debug_step_enabled and !self.debug_step_once) return;
 
         const should_stop_at_vblank = self.debug_step_enabled and self.debug_step_once;
-        const current_vblank = self.rd.gb_video.ppu.info_count_vblank;
+        const current_vblank = self.gb_ppu.info_count_vblank;
 
         var pushed: c_int = 0;
         var stopped = false;
         while (pushed < addtl_amount and !stopped) {
             const current_apu_frame = self.gb_apu.info_count_frame;
             while (self.gb_apu.info_count_frame <= current_apu_frame) {
-                self.gb_cpu.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
+                //self.gb_bus.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
+                self.gb_bus.tick();
                 const samples = self.gb_apu.sample(); // TODO: FIR filter?
                 pushed += self.audio.sample_accumulate(samples.L, samples.R);
             }
 
-            self.debug_step_once &= self.rd.gb_video.ppu.info_count_vblank <= current_vblank;
+            self.debug_step_once &= self.gb_ppu.info_count_vblank <= current_vblank;
             stopped |= should_stop_at_vblank and !self.debug_step_once;
         }
     }
@@ -245,8 +252,6 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
 }
 
 pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
-    const rd = &app.rd;
-
     var time: i64 = undefined;
     SDLEP(c.SDL_GetCurrentTime(&time));
     app.time_dt = time - app.time;
@@ -255,17 +260,17 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     if (app.debug_print) {
         std.log.debug("debug_print", .{});
         std.debug.print("  cycle {d}\n", .{app.gb_cpu.ClockCycle});
-        std.debug.print("  OBP: {f} {f}\n", .{ app.rd.gb_video.ppu.OBP[0], app.rd.gb_video.ppu.OBP[0] });
+        std.debug.print("  OBP: {f} {f}\n", .{ app.gb_ppu.OBP[0], app.gb_ppu.OBP[0] });
         std.debug.print("  oam_data\n", .{});
         for (0..5) |i| {
-            std.debug.print("  [{d:0>2}] {f}", .{ i, &app.rd.gb_video.ppu.fetch_ob_oam_data[i] });
-            std.debug.print("    [{d:0>2}] {f}", .{ i + 5, &app.rd.gb_video.ppu.fetch_ob_oam_data[i + 5] });
+            std.debug.print("  [{d:0>2}] {f}", .{ i, &app.gb_ppu.fetch_ob_oam_data[i] });
+            std.debug.print("    [{d:0>2}] {f}", .{ i + 5, &app.gb_ppu.fetch_ob_oam_data[i + 5] });
             std.debug.print("\n", .{});
         }
         std.debug.print("  OAM\n", .{});
         for (0..20) |i| {
-            const oam_j = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[i * 4])));
-            const oam_k = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_memory.OAM[(i + 20) * 4])));
+            const oam_j = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_bus.OAM[i * 4])));
+            const oam_k = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_bus.OAM[(i + 20) * 4])));
             std.debug.print("  [{d:0>2}] {f}", .{ i, oam_j });
             std.debug.print("    [{d:0>2}] {f}", .{ i + 20, oam_k });
             std.debug.print("\n", .{});
@@ -273,9 +278,9 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     }
     app.debug_print = false;
 
-    SDLEP(c.SDL_SetRenderDrawColor(rd.renderer, 0x00, 0x00, 0x22, 0xFF));
-    SDLEP(c.SDL_RenderClear(rd.renderer));
-    defer SDLEP(c.SDL_RenderPresent(rd.renderer));
+    SDLEP(c.SDL_SetRenderDrawColor(app.rd.renderer, 0x00, 0x00, 0x22, 0xFF));
+    SDLEP(c.SDL_RenderClear(app.rd.renderer));
+    defer SDLEP(c.SDL_RenderPresent(app.rd.renderer));
 
     // TODO: blocking here at all causes huge lag in debug builds that stops the
     //  rendering for up to seconds at a time, even for trivially short tasks such
@@ -285,12 +290,12 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     //  that doesn't stall still needs to be investigated
     //SDLEP(c.SDL_LockAudioStream(app.audio.stream));
     //defer SDLEP(c.SDL_UnlockAudioStream(app.audio.stream));
-    app.rd.gb_video.copy_buffers();
+    app.video.copy_buffers();
 
-    rd.gb_video.draw_screen(rd.renderer, 0, 0, SCREEN_SCALE);
+    app.video.draw_screen(app.rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {
-        rd.gb_video.draw_tiles(rd.renderer, 0, 0, 1);
-        rd.gb_video.draw_tilemaps(rd.renderer, 0, 192, 1);
+        app.video.draw_tiles(app.rd.renderer, 0, 0, 1);
+        app.video.draw_tilemaps(app.rd.renderer, 0, 192, 1);
     }
 
     return c.SDL_APP_CONTINUE;

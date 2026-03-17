@@ -16,7 +16,7 @@ const SDLEP = @import("c.zig").SDLEP;
 const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 
 const Joypad = @import("gb_joypad.zig");
-const Memory = @import("gb_memory.zig");
+const MMU = @import("gb_mmu.zig");
 
 joypad: Joypad,
 
@@ -27,9 +27,9 @@ gamepad_btn: IntegerBitSet(4),
 keyboard_pad: IntegerBitSet(4),
 keyboard_btn: IntegerBitSet(4),
 
-pub fn init(memory: *Memory) Input {
+pub fn init(mmu: *MMU) Input {
     return Input{
-        .joypad = .init(memory, &JoypadVTable),
+        .joypad = .init(mmu, &JoypadVTable),
         .pad = 0,
         .btn = 0,
         .gamepad_pad = .initEmpty(),

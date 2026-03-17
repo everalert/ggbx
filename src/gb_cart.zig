@@ -5,9 +5,9 @@ const panic = std.debug.panic;
 const assert = std.debug.assert;
 
 const Addr = @import("gb_addr.zig");
-const Memory = @import("gb_memory.zig");
-const BusIO = Memory.BusIO;
-const BusIOVTable = Memory.BusIO.BusIOVTable;
+const MMU = @import("gb_mmu.zig");
+const Bus = @import("gb_bus.zig");
+const BusIO = Bus.BusIO;
 
 rom: []const u8,
 ram: []u8,
@@ -103,7 +103,7 @@ fn rom_cart_type_to_config(rom: []const u8) struct { *const MemoryBankController
     };
 }
 
-const BusVtbl: BusIOVTable = .{
+const BusVtbl: BusIO.VTable = .{
     .read = bus_read,
     .write = bus_write,
 };

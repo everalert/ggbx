@@ -1,3 +1,11 @@
+const Addr = @This();
+
+const std = @import("std");
+
+pub const BOOT: u16 = 0x0000;
+pub const BOOT_END: u16 = 0x00FF;
+pub const ENTRY: u16 = 0x0100;
+
 // ROM
 pub const ROM0: u16 = 0x0000;
 pub const ROM1: u16 = 0x4000;
@@ -94,3 +102,7 @@ pub const HRAM: u16 = 0xFF80;
 pub const HRAM_END: u16 = 0xFFFE;
 
 pub const IE: u16 = 0xFFFF;
+
+test {
+    std.testing.refAllDecls(Addr);
+}

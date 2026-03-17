@@ -10,9 +10,6 @@ const SDLEP = @import("c.zig").SDLEP;
 const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 
 const App = @import("main.zig").App;
-const Memory = @import("gb_memory.zig");
-
-mem: *Memory,
 
 stream: *c.SDL_AudioStream,
 
@@ -39,7 +36,7 @@ const IN_PERIOD_U: usize = @intCast(IN_PERIOD);
 //  sample buffer, input period, etc. appropriately
 // FIXME: the audio pops when emulation starts/ends (separately to the timing
 //  related pops below), also need to fix this
-pub fn init(app: *App, mem: *Memory) Audio {
+pub fn init(app: *App) Audio {
     const stream = SDLEP(c.SDL_OpenAudioDeviceStream(
         c.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
         &c.SDL_AudioSpec{ .channels = 2, .format = c.SDL_AUDIO_F32, .freq = OUT_FREQUENCY },
@@ -50,7 +47,6 @@ pub fn init(app: *App, mem: *Memory) Audio {
     SDLEP(c.SDL_ResumeAudioStreamDevice(stream));
 
     return Audio{
-        .mem = mem,
         .stream = stream,
         .out_sample_buffer = undefined,
         .out_sample_count = 0,

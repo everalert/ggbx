@@ -1,12 +1,14 @@
 const std = @import("std");
+const panic = std.debug.panic;
+const assert = std.debug.assert;
 const Allocator = std.mem.Allocator;
 
 const asBytes = std.mem.asBytes;
 const sliceAsBytes = std.mem.sliceAsBytes;
 const nativeToLittle = std.mem.nativeToLittle;
 
-const Processor = @import("gb_processor.zig");
-const Memory = @import("gb_memory.zig");
+const MMU = @import("gb_mmu.zig");
+const CPU = @import("gb_cpu.zig");
 const PPU = @import("gb_ppu.zig");
 
 const TESTBIN = @embedFile("test-singlestep");
@@ -38,8 +40,8 @@ fn run_tests(passed: *usize, total: *usize) !void {
             try case.init(&r, instruction, @truncate(index));
             if (!ins_passed) continue; // only advance reader if already failed
 
-            var mem: Memory.FlatMemory = .init(&RAM);
-            var cpu: Processor = .init(&mem.memory);
+            var mem: FlatMemory = .init(&RAM);
+            var cpu: CPU = .init(&mem.mmu);
             case.setup(&cpu);
 
             // m-cycles -> t-cycle ticks
@@ -58,7 +60,7 @@ fn run_tests(passed: *usize, total: *usize) !void {
                 for (case.final.RAM[0..case.final.RAM_count]) |ram| {
                     std.debug.print(
                         "  {X:0>4}  res:{X:0>2}  exp:{X:0>2}\n",
-                        .{ ram.address, cpu.memory.read(ram.address), ram.value },
+                        .{ ram.address, cpu.mmu.read(ram.address), ram.value },
                     );
                 }
             }
@@ -287,24 +289,24 @@ const TestFormatBinary = extern struct {
         _ = try r.readSliceShort(cycles[0 .. self.cycle_count * @sizeOf(CycleEntry)]);
     }
 
-    fn setup(self: *const TestFormatBinary, cpu: *Processor) void {
+    fn setup(self: *const TestFormatBinary, cpu: *CPU) void {
         cpu.R = self.initial.R;
         cpu.PC = self.initial.PC;
         cpu.SP = self.initial.SP;
         //cpu.IE = self.initial.IE; // "please ignore IE and IME for now"
         //cpu.IME = (self.initial.IME > 0);
         for (self.initial.RAM[0..self.initial.RAM_count]) |*ram|
-            cpu.memory.write(ram.address, ram.value);
+            cpu.mmu.write(ram.address, ram.value);
     }
 
-    fn check(self: *const TestFormatBinary, cpu: *const Processor) bool {
+    fn check(self: *const TestFormatBinary, cpu: *const CPU) bool {
         var result: usize = 1;
         result &= @intFromBool(std.mem.eql(u8, &cpu.R, &self.final.R));
         result &= @intFromBool(cpu.PC == self.final.PC);
         result &= @intFromBool(cpu.SP == self.final.SP);
         //result &= @intFromBool(cpu.IME == (self.final.IME > 0)); // "please ignore IE and IME for now"
         for (self.final.RAM[0..self.final.RAM_count]) |*ram|
-            result &= @intFromBool(cpu.memory.read(ram.address) == ram.value);
+            result &= @intFromBool(cpu.mmu.read(ram.address) == ram.value);
         return result > 0;
     }
 
@@ -323,7 +325,7 @@ const TestFormatBinary = extern struct {
             try writer.print("IR:__ IE:__ PC:{X:0>4} SP:{X:0>4} IME:{d}", .{ self.PC, self.SP, self.IME });
             try writer.print(
                 " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{f} A:{X:0>2}",
-                .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], @as(Processor.Flags, @bitCast(self.R[6])), self.R[7] },
+                .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], @as(CPU.Flags, @bitCast(self.R[6])), self.R[7] },
             );
             try writer.print(")", .{});
         }
@@ -359,6 +361,38 @@ const TestFormatJSON = struct {
     cycles: []const struct { u16, ?u8, []const u8 }, // addr, data, rwm
 
     pub const CPUState = struct { a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, h: u8, l: u8, pc: u16, sp: u16, ime: u8 = 0, ie: u8 = 0, ei: u8 = 0, ram: []const [2]usize };
+};
+
+//------------------------------------------------------------------------------
+
+// single step tests require unimplemented memory mapping that simply accesses
+// the entire addressable range directly
+
+pub const FlatMemory = struct {
+    RAM: []u8,
+    mmu: MMU,
+
+    const vtbl: MMU.VTable = .{ .read = read, .write = write };
+
+    pub fn init(ram: []u8) FlatMemory {
+        assert(ram.len == 0x10000);
+        @memset(ram, 0);
+        ram[0xFF00] = 0xFF; // make sure input isn't always triggering
+        return .{
+            .RAM = ram,
+            .mmu = .{ .vtbl = &vtbl },
+        };
+    }
+
+    fn read(m: *MMU, addr: u16) u8 {
+        const self: *FlatMemory = @alignCast(@fieldParentPtr("mmu", m));
+        return self.RAM[addr];
+    }
+
+    fn write(m: *MMU, addr: u16, value: u8) void {
+        const self: *FlatMemory = @alignCast(@fieldParentPtr("mmu", m));
+        self.RAM[addr] = value;
+    }
 };
 
 //------------------------------------------------------------------------------

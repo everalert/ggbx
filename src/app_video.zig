@@ -11,9 +11,8 @@ const SDLEP = @import("c.zig").SDLEP;
 const SDLTryErrorPrint = @import("c.zig").SDLTryErrorPrint;
 
 const PPU = @import("gb_ppu.zig");
-const Memory = @import("gb_memory.zig");
 
-ppu: PPU,
+ppu: *PPU,
 
 texture_screen: *c.SDL_Texture,
 texture_vram_tiles: *c.SDL_Texture,
@@ -43,7 +42,7 @@ const END_FRAMEBUFFER_VRAM_TILES = OFF_FRAMEBUFFER_VRAM_TILES + SIZE_FRAMEBUFFER
 const END_FRAMEBUFFER_VRAM_MAPS = OFF_FRAMEBUFFER_VRAM_MAPS + SIZE_FRAMEBUFFER_VRAM_MAPS;
 
 /// caller must manage input resources and keep them alive while Video is in use
-pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
+pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, ppu: *PPU) Video {
     assert(buffer.len == SIZE_MEMORY);
 
     const screen = SDLEP(c.SDL_CreateTexture(renderer, PIXELFORMAT, c.SDL_TEXTUREACCESS_STREAMING, 160, 144));
@@ -54,7 +53,7 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, memory: *Memory) Video {
     SDLEP(c.SDL_SetTextureScaleMode(maps, c.SDL_SCALEMODE_PIXELART));
 
     return Video{
-        .ppu = .init(memory),
+        .ppu = ppu,
         .texture_screen = screen,
         .texture_vram_tiles = tiles,
         .texture_vram_maps = maps,

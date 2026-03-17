@@ -10,12 +10,12 @@ const panic = std.debug.panic;
 const assert = std.debug.assert;
 
 const Addr = @import("gb_addr.zig");
-const Memory = @import("gb_memory.zig");
-const BusIO = Memory.BusIO;
-const BusIOVTable = Memory.BusIO.BusIOVTable;
+const MMU = @import("gb_mmu.zig");
+const Bus = @import("gb_bus.zig");
+const BusIO = Bus.BusIO;
 
 bus: BusIO,
-mem: *Memory,
+mmu: *MMU,
 
 LCD: [2][0x1680]u8, // LCD "swapchain" to guarantee users always have a vblank frame available
 LCDi: u1,
@@ -212,10 +212,10 @@ fn stat_write(self: *PPU, value: u8) void {
 
 //------------------------------------------------------------------------------
 
-pub fn init(mem: *Memory) PPU {
+pub fn init(mmu: *MMU) PPU {
     return PPU{
         .bus = .{ .vtbl = &BusVtbl },
-        .mem = mem,
+        .mmu = mmu,
         .R = std.mem.zeroes([0xC]u8),
         .LCD = std.mem.zeroes([2][0x1680]u8),
         .LCDi = 0,
@@ -274,7 +274,7 @@ pub fn tick(self: *PPU) void {
         (stat.SelectMode1 and stat.Mode == 1) or
         (stat.SelectMode2 and stat.Mode == 2);
     if (self.int_stat != new_int_stat and new_int_stat)
-        self.mem.send_irq_stat();
+        self.mmu.send_irq_stat();
     self.int_stat = new_int_stat;
 
     self.mode = st: switch (self.mode) {
@@ -299,7 +299,7 @@ pub fn tick(self: *PPU) void {
             defer self.fetch_ob_oam_search_index += 1;
             var obj: Object = undefined;
             for (0..4) |i| std.mem.asBytes(&obj)[i] =
-                self.mem.read(Addr.OAM + self.fetch_ob_oam_search_index * 4 + @as(u16, @truncate(i)));
+                self.mmu.read(Addr.OAM + self.fetch_ob_oam_search_index * 4 + @as(u16, @truncate(i)));
 
             const y1 = self.R[R_LY] + 16;
             if (self.fetch_ob_oam_data_count < 10 and obj.X > 0 and
@@ -365,7 +365,7 @@ fn line_transition_vblank(self: *PPU) Mode {
     self.info_count_vblank += 1;
     self.LCDi +%= 1;
 
-    self.mem.send_irq_vblank();
+    self.mmu.send_irq_vblank();
     return .VBlank;
 }
 
@@ -586,7 +586,7 @@ fn tilemap_offset_bg(self: *PPU) u16 {
 //------------------------------------------------------------------------------
 // MEMORY BUS
 
-const BusVtbl: BusIOVTable = .{
+const BusVtbl: BusIO.VTable = .{
     .read = bus_read,
     .write = bus_write,
 };

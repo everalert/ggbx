@@ -5,11 +5,11 @@ const panic = std.debug.panic;
 const assert = std.debug.assert;
 
 const Addr = @import("gb_addr.zig");
-const Memory = @import("gb_memory.zig");
-const BusIO = Memory.BusIO;
-const BusIOVTable = Memory.BusIO.BusIOVTable;
+const MMU = @import("gb_mmu.zig");
+const Bus = @import("gb_bus.zig");
+const BusIO = Bus.BusIO;
 
-mem: *Memory,
+mmu: *MMU,
 bus: BusIO, // unified bus; everything goes through mbc
 
 TIMA: u8,
@@ -18,9 +18,9 @@ TAC: Control,
 timer: u16, // DIV
 queue_tima_reset: bool,
 
-pub fn init(mem: *Memory) Timer {
+pub fn init(mmu: *MMU) Timer {
     return Timer{
-        .mem = mem,
+        .mmu = mmu,
         .bus = .{ .vtbl = &BusVtbl },
         .TAC = .init,
         .TMA = 0,
@@ -38,7 +38,7 @@ pub fn tick(self: *Timer) void {
     if (self.queue_tima_reset) {
         self.queue_tima_reset = false;
         self.TIMA = self.TMA;
-        self.mem.send_irq_timer();
+        self.mmu.send_irq_timer();
     }
 
     if (self.TAC.Enable and self.timer % self.TAC.freq() == 0) {
@@ -60,7 +60,7 @@ const Control = packed struct {
     }
 };
 
-const BusVtbl: BusIOVTable = .{
+const BusVtbl: BusIO.VTable = .{
     .read = bus_read,
     .write = bus_write,
 };

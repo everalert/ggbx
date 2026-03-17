@@ -1,4 +1,4 @@
-const Processor = @This();
+const CPU = @This();
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -6,9 +6,9 @@ const panic = std.debug.panic;
 
 const Addr = @import("gb_addr.zig");
 const Instruction = @import("gb_instruction.zig");
-const Memory = @import("gb_memory.zig");
+const MMU = @import("gb_mmu.zig");
 
-memory: *Memory,
+mmu: *MMU,
 mcycle_queue: usize, // FIXME: remove this, do timing entirely through bus emu
 
 // register file
@@ -27,17 +27,17 @@ Stopped: bool,
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
 
-pub fn init(memory: *Memory) Processor {
-    return std.mem.zeroInit(Processor, .{ .memory = memory });
+pub fn init(mmu: *MMU) CPU {
+    return std.mem.zeroInit(CPU, .{ .mmu = mmu });
 }
 
-fn interrupt_handle(self: *Processor) void {
-    const int_flag = self.memory.read(Addr.IF) & 0x1F;
+fn interrupt_handle(self: *CPU) void {
+    const int_flag = self.mmu.read(Addr.IF) & 0x1F;
     const possible_interrupts = int_flag & self.IE;
     if (self.PrefixLatched or !self.IME or possible_interrupts == 0) return;
 
     const interrupt: u3 = @truncate(@ctz(possible_interrupts)); // interrupt priority is in lsb order
-    self.memory.write(Addr.IF, int_flag & ~(@as(u8, 1) << interrupt)); // unset IF for interrupt
+    self.mmu.write(Addr.IF, int_flag & ~(@as(u8, 1) << interrupt)); // unset IF for interrupt
     self.write_sp(@truncate(self.PC >> 8)); // PUSH PC
     self.write_sp(@truncate(self.PC));
     self.PC = 0x40 + @as(u16, 8) * interrupt; // CALL interrupt
@@ -48,15 +48,15 @@ fn interrupt_handle(self: *Processor) void {
 }
 
 // t-cycle tick
-pub fn tick(self: *Processor) !void {
+pub fn tick(self: *CPU) !void {
     // TODO: move to bus, probably? (since it controls ticking of everything)
     if (self.Stopped) {
-        if (self.memory.read(Addr.JOYP) & 0x0F == 0b1111) return; // only cancels on input
+        if (self.mmu.read(Addr.JOYP) & 0x0F == 0b1111) return; // only cancels on input
         self.Stopped = false;
     }
 
     // TODO: call cpu tick from bus/memory instead
-    self.memory.tick();
+    //self.mmu.tick();
 
     self.ClockCycle += 1;
     if (self.ClockCycle % 4 == 0) self.mcycle_queue -|= 1;
@@ -495,7 +495,7 @@ pub fn tick(self: *Processor) !void {
             self.mcycle_queue += 4;
         },
         .STOP => {
-            self.memory.write(Addr.DIV, 0); // STOP resets DIV
+            self.mmu.write(Addr.DIV, 0); // STOP resets DIV
             self.Stopped = true;
         },
         .HALT => {
@@ -509,32 +509,32 @@ pub fn tick(self: *Processor) !void {
 
 //------------------------------------------------------------------------------
 
-pub inline fn read_pc(self: *Processor) u8 {
+pub inline fn read_pc(self: *CPU) u8 {
     defer self.PC +%= 1;
     return self.read_mem(self.PC);
 }
 
-pub inline fn read_sp(self: *Processor) u8 {
+pub inline fn read_sp(self: *CPU) u8 {
     defer self.SP +%= 1;
     return self.read_mem(self.SP);
 }
 
-pub inline fn write_sp(self: *Processor, value: u8) void {
+pub inline fn write_sp(self: *CPU, value: u8) void {
     self.SP -%= 1;
     return self.write_mem(self.SP, value);
 }
 
-pub inline fn write_mem(self: *Processor, addr: u16, value: u8) void {
+pub inline fn write_mem(self: *CPU, addr: u16, value: u8) void {
     self.mcycle_queue += 1;
-    return self.memory.write(addr, value);
+    return self.mmu.write(addr, value);
 }
 
-pub inline fn read_mem(self: *Processor, addr: u16) u8 {
+pub inline fn read_mem(self: *CPU, addr: u16) u8 {
     self.mcycle_queue += 1;
-    return self.memory.read(addr);
+    return self.mmu.read(addr);
 }
 
-pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
+pub fn operand_read(self: *CPU, op: Instruction.Operand) u16 {
     assert(op.kind.bus_size() > 0);
     assert(op.kind.bus_size() < 3);
     var value: u16 = 0;
@@ -618,7 +618,7 @@ pub fn operand_read(self: *Processor, op: Instruction.Operand) u16 {
     return value;
 }
 
-pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void {
+pub fn operand_write(self: *CPU, op: Instruction.Operand, value: u16) void {
     assert(op.kind.bus_size() > 0);
     assert(op.kind.bus_size() < 3);
     switch (op.kind.bus_size()) {
@@ -692,43 +692,43 @@ pub fn operand_write(self: *Processor, op: Instruction.Operand, value: u16) void
 
 //------------------------------------------------------------------------------
 
-inline fn BC(self: *Processor) *u16 {
+inline fn BC(self: *CPU) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[0..1]));
 }
 
-inline fn BCw(self: *Processor, value: u16) void {
+inline fn BCw(self: *CPU, value: u16) void {
     self.BC().* = std.mem.nativeToBig(u16, value);
 }
 
-inline fn BCr(self: *Processor) u16 {
+inline fn BCr(self: *CPU) u16 {
     return std.mem.bigToNative(u16, self.BC().*);
 }
 
-inline fn DE(self: *Processor) *u16 {
+inline fn DE(self: *CPU) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[2..3]));
 }
 
-inline fn DEw(self: *Processor, value: u16) void {
+inline fn DEw(self: *CPU, value: u16) void {
     self.DE().* = std.mem.nativeToBig(u16, value);
 }
 
-inline fn DEr(self: *Processor) u16 {
+inline fn DEr(self: *CPU) u16 {
     return std.mem.bigToNative(u16, self.DE().*);
 }
 
-inline fn HL(self: *Processor) *u16 {
+inline fn HL(self: *CPU) *u16 {
     return @alignCast(std.mem.bytesAsValue(u16, self.R[4..5]));
 }
 
-inline fn HLw(self: *Processor, value: u16) void {
+inline fn HLw(self: *CPU, value: u16) void {
     self.HL().* = std.mem.nativeToBig(u16, value);
 }
 
-inline fn HLr(self: *Processor) u16 {
+inline fn HLr(self: *CPU) u16 {
     return std.mem.bigToNative(u16, self.HL().*);
 }
 
-inline fn F(self: *Processor) *Flags {
+inline fn F(self: *CPU) *Flags {
     return @ptrCast(&self.R[6]);
 }
 
@@ -764,7 +764,7 @@ pub const Flags = packed struct(u8) {
 
 //------------------------------------------------------------------------------
 
-pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+pub fn format(self: CPU, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.print("CPU(", .{});
     try writer.print(
         "IR:{X:0>2} IE:{X:0>2} PC:{X:0>4} SP:{X:0>4} IME:{d}",
@@ -780,5 +780,5 @@ pub fn format(self: Processor, writer: *std.Io.Writer) std.Io.Writer.Error!void 
 //------------------------------------------------------------------------------
 
 test {
-    std.testing.refAllDecls(Processor);
+    std.testing.refAllDecls(CPU);
 }

@@ -19,22 +19,22 @@ const panic = std.debug.panic;
 const assert = std.debug.assert;
 
 const Addr = @import("gb_addr.zig");
-const Memory = @import("gb_memory.zig");
-const BusIO = Memory.BusIO;
-const BusIOVTable = Memory.BusIO.BusIOVTable;
+const MMU = @import("gb_mmu.zig");
+const Bus = @import("gb_bus.zig");
+const BusIO = Bus.BusIO;
 
 vtbl: *const VTable,
 bus: BusIO,
-mem: *Memory,
+mmu: *MMU,
 
 select_pad: bool,
 select_btn: bool,
 
-pub fn init(mem: *Memory, vtbl: *const VTable) Joypad {
+pub fn init(mmu: *MMU, vtbl: *const VTable) Joypad {
     return Joypad{
         .vtbl = vtbl,
         .bus = .{ .vtbl = &BusVtbl },
-        .mem = mem,
+        .mmu = mmu,
         .select_pad = false,
         .select_btn = false,
     };
@@ -52,7 +52,7 @@ pub fn report_button_down(self: *Joypad, key: Key) void {
     // we can trust the button of the requested kind will be down, but if both
     // kinds are selected then we need the "off-kind" one to be up, else the
     // button is considered "already down" and no interrupt is sent
-    if ((@as(u4, 1) << @as(u2, @truncate(@intFromEnum(key)))) & keys == 0) self.mem.send_irq_joypad();
+    if ((@as(u4, 1) << @as(u2, @truncate(@intFromEnum(key)))) & keys == 0) self.mmu.send_irq_joypad();
 }
 
 pub const Kind = enum(u1) { pad = 0, btn = 1 };
@@ -101,7 +101,7 @@ pub const IOByte = packed struct(u8) {
 //------------------------------------------------------------------------------
 // MEMORY BUS
 
-pub const BusVtbl: BusIOVTable = .{
+pub const BusVtbl: BusIO.VTable = .{
     .read = bus_read,
     .write = bus_write,
 };

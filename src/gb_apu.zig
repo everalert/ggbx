@@ -5,12 +5,12 @@ const assert = std.debug.assert;
 const panic = std.debug.panic;
 
 const Addr = @import("gb_addr.zig");
-const Memory = @import("gb_memory.zig");
-const BusIO = Memory.BusIO;
-const BusIOVTable = Memory.BusIO.BusIOVTable;
+const MMU = @import("gb_mmu.zig");
+const Bus = @import("gb_bus.zig");
+const BusIO = Bus.BusIO;
 
 bus: BusIO,
-mem: *Memory,
+mmu: *MMU,
 
 Timer: u3,
 PrevDiv: u8,
@@ -46,10 +46,10 @@ pub const FrameSequence = packed struct(u3) {
     }
 };
 
-pub fn init(mem: *Memory) APU {
+pub fn init(mmu: *MMU) APU {
     return APU{
         .bus = .{ .vtbl = &BusVtbl },
-        .mem = mem,
+        .mmu = mmu,
         .Timer = 0,
         .PrevDiv = 0,
         .Control = @bitCast(@as(u24, 0)),
@@ -63,7 +63,7 @@ pub fn init(mem: *Memory) APU {
 
 // t-cycles
 pub fn tick(self: *APU) void {
-    const div = self.mem.read(Addr.DIV);
+    const div = self.mmu.read(Addr.DIV);
     defer self.PrevDiv = div;
 
     // 512Hz; TODO: should be bit 6 in double-speed mode (CGB)
@@ -632,7 +632,7 @@ pub const MasterControl = packed struct(u24) {
 //------------------------------------------------------------------------------
 // MEMORY BUS
 
-const BusVtbl: BusIOVTable = .{
+const BusVtbl: BusIO.VTable = .{
     .read = bus_read,
     .write = bus_write,
 };
