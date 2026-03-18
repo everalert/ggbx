@@ -89,7 +89,7 @@ pub const App = struct {
     debug_show_vram: bool,
     debug_print: bool,
 
-    const StepMode = enum { playing, stopped, tcycle, mcycle, hblank, vblank };
+    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, hblank, vblank };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -195,6 +195,8 @@ pub const App = struct {
             => _ = self.advance_to_tcycle(&pushed),
             .mcycle,
             => _ = self.advance_to_mcycle(&pushed),
+            .instruction,
+            => _ = self.advance_to_instruction(&pushed),
             .hblank,
             => self.advance_to_hblank_maybe(&pushed, addtl_amount),
             .vblank,
@@ -220,6 +222,15 @@ pub const App = struct {
         assert(self.step_mode == .mcycle);
         const cycles = 4 - self.gb_bus.clock % 4;
         for (0..cycles) |_| samples.* += self.advance_one_tcycle();
+        self.step_mode = .stopped;
+    }
+
+    pub fn advance_to_instruction(self: *App, samples: *c_int) void {
+        assert(self.step_mode == .instruction);
+        const current_pc = self.gb_cpu.PC;
+        const current_ir = self.gb_cpu.IR;
+        while ((self.gb_cpu.PC == current_pc) & (self.gb_cpu.IR == current_ir))
+            samples.* += self.advance_one_tcycle();
         self.step_mode = .stopped;
     }
 
@@ -292,8 +303,9 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             switch (event.key.scancode) {
                 c.SDL_SCANCODE_1 => if (event.key.down) app.set_debug_step(.vblank),
                 c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.hblank),
-                c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.mcycle),
-                c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.tcycle),
+                c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.instruction),
+                c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.mcycle),
+                c.SDL_SCANCODE_5 => if (event.key.down) app.set_debug_step(.tcycle),
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
                     app.step_mode = app.debug_step_mode;
                 },
@@ -325,22 +337,23 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
 
     if (app.debug_print) {
         std.log.debug("debug_print", .{});
-        std.debug.print("  cycle {d}\n", .{app.gb_cpu.ClockCycle});
-        std.debug.print("  OBP: {f} {f}\n", .{ app.gb_ppu.OBP[0], app.gb_ppu.OBP[0] });
-        std.debug.print("  oam_data\n", .{});
-        for (0..5) |i| {
-            std.debug.print("  [{d:0>2}] {f}", .{ i, &app.gb_ppu.fetch_ob_oam_data[i] });
-            std.debug.print("    [{d:0>2}] {f}", .{ i + 5, &app.gb_ppu.fetch_ob_oam_data[i + 5] });
-            std.debug.print("\n", .{});
-        }
-        std.debug.print("  OAM\n", .{});
-        for (0..20) |i| {
-            const oam_j = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_bus.OAM[i * 4])));
-            const oam_k = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_bus.OAM[(i + 20) * 4])));
-            std.debug.print("  [{d:0>2}] {f}", .{ i, oam_j });
-            std.debug.print("    [{d:0>2}] {f}", .{ i + 20, oam_k });
-            std.debug.print("\n", .{});
-        }
+        std.debug.print("  Cycle={d}", .{app.gb_bus.clock});
+        std.debug.print("  {f}\n", .{app.gb_cpu});
+        //std.debug.print("  OBP: {f} {f}\n", .{ app.gb_ppu.OBP[0], app.gb_ppu.OBP[0] });
+        //std.debug.print("  oam_data\n", .{});
+        //for (0..5) |i| {
+        //    std.debug.print("  [{d:0>2}] {f}", .{ i, &app.gb_ppu.fetch_ob_oam_data[i] });
+        //    std.debug.print("    [{d:0>2}] {f}", .{ i + 5, &app.gb_ppu.fetch_ob_oam_data[i + 5] });
+        //    std.debug.print("\n", .{});
+        //}
+        //std.debug.print("  OAM\n", .{});
+        //for (0..20) |i| {
+        //    const oam_j = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_bus.OAM[i * 4])));
+        //    const oam_k = @as(*align(1) PPU.Object, @ptrCast(@alignCast(&app.gb_bus.OAM[(i + 20) * 4])));
+        //    std.debug.print("  [{d:0>2}] {f}", .{ i, oam_j });
+        //    std.debug.print("    [{d:0>2}] {f}", .{ i + 20, oam_k });
+        //    std.debug.print("\n", .{});
+        //}
     }
     app.debug_print = false;
 
