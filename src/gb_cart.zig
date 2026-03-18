@@ -28,16 +28,18 @@ pub fn init(rom: []const u8, ram: []u8, mbc: *const MemoryBankController) Cart {
 pub fn init_auto(rom: []const u8, ram: []u8) Cart {
     //assert(!rom_is_cgb(rom)); // NOTE: disabled to allow some multiplat test roms to run
     const mbc, const use_ram, _, _, _ = rom_cart_type_to_config(rom);
-    //const g_size = rom_size(rom);
     const m_size = ram_size(rom);
-    //std.log.debug("init_auto   g_size={X:0>6} m_size={X:0>6}", .{ g_size, m_size });
-    return Cart{
+    //const g_size = rom_size(rom);
+    //std.debug.print("init_auto   mbc={d} g_size={X:0>6} m_size={X:0>6}\n", .{ rom[0x147], g_size, m_size });
+    var cart = Cart{
         .rom = rom,
         .ram = if (use_ram) ram[0..m_size] else &.{},
         .mbc = mbc,
         .data = std.mem.zeroes([32]u8),
         .bus = .{ .vtbl = &BusVtbl },
     };
+    cart.mbc.init(&cart);
+    return cart;
 }
 
 // t-cycles
@@ -122,7 +124,11 @@ fn bus_write(b: *BusIO, addr: u16, value: u8) void {
 
 //------------------------------------------------------------------------------
 
+// FIXME: review init functions; e.g. may need to set a non-zero minimum value
+//  in some registers
+
 pub const MemoryBankController = struct {
+    init: *const fn (c: *Cart) void,
     tick: *const fn (c: *Cart) void, // t-cycles
     read: *const fn (c: *Cart, addr: u16) u8,
     write: *const fn (c: *Cart, addr: u16, value: u8) void,
@@ -131,10 +137,19 @@ pub const MemoryBankController = struct {
 //const Kind = enum { None, MBC1, MBC2, MBC3, MBC30, MBC5, MBC6, MBC7, MMM01, M161, HuC1, HuC3, TAMA5, MBC1M, EMS, WisdomTree };
 
 pub const NoMBC = MemoryBankController{
+    .init = no_mbc_init,
     .tick = no_mbc_tick,
     .read = no_mbc_read,
     .write = no_mbc_write,
 };
+
+fn no_mbc_init(_: *Cart) void {
+    return;
+}
+
+fn mbc_init_standard_reg1(c: *Cart) void {
+    c.data[1] = 1; // MBC1_BANK1, etc.
+}
 
 fn no_mbc_tick(_: *Cart) void {
     return; // do nothing; tick is primarily for realtime add-ons (RTC, rumble, etc.)
@@ -150,6 +165,7 @@ fn no_mbc_write(_: *Cart, _: u16, _: u8) void {
 }
 
 pub const MBC1 = MemoryBankController{
+    .init = mbc_init_standard_reg1,
     .tick = no_mbc_tick,
     .read = mbc1_read,
     .write = mbc1_write,
@@ -165,7 +181,7 @@ fn mbc1_read(c: *Cart, addr: u16) u8 {
         Addr.ROM0...Addr.ROM0_END,
         => c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] * c.data[MBC1_MODE] + addr) % c.rom.len],
         Addr.ROM1...Addr.ROM1_END,
-        => c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] + @as(u21, 0x4000) * c.data[MBC1_BANK1] + (addr & 0x3FFF)) % c.rom.len],
+        => return c.rom[(@as(u21, 0x80000) * c.data[MBC1_BANK2] + @as(u21, 0x4000) * c.data[MBC1_BANK1] + (addr & 0x3FFF)) % c.rom.len],
         Addr.CRAM...Addr.CRAM_END,
         => blk: {
             // TODO: no ram or disabled ram returns undefined values; decide whether
@@ -198,6 +214,7 @@ fn mbc1_write(c: *Cart, addr: u16, value: u8) void {
 }
 
 pub const MBC2 = MemoryBankController{
+    .init = mbc_init_standard_reg1,
     .tick = no_mbc_tick,
     .read = mbc2_read,
     .write = mbc2_write,
@@ -240,6 +257,7 @@ fn mbc2_write(c: *Cart, addr: u16, value: u8) void {
 }
 
 pub const MBC3 = MemoryBankController{
+    .init = mbc_init_standard_reg1,
     .tick = mbc3_tick,
     .read = mbc3_read,
     .write = mbc3_write,
@@ -343,6 +361,7 @@ fn mbc3_write(c: *Cart, addr: u16, value: u8) void {
 }
 
 pub const MBC5 = MemoryBankController{
+    .init = no_mbc_init,
     .tick = no_mbc_tick,
     .read = mbc5_read,
     .write = mbc5_write,

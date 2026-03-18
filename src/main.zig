@@ -87,7 +87,8 @@ pub const App = struct {
     debug_step_mode: StepMode, // storage of last debug-related step mode for auto-selection
     debug_uncap_framerate: bool,
     debug_show_vram: bool,
-    debug_print: bool,
+    debug_print1: bool,
+    debug_print2: bool,
 
     const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, hblank, vblank };
 
@@ -156,7 +157,8 @@ pub const App = struct {
         self.debug_step_mode = .vblank;
         self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
-        self.debug_print = false;
+        self.debug_print1 = false;
+        self.debug_print2 = false;
 
         return c.SDL_APP_CONTINUE;
     }
@@ -315,7 +317,8 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
                 c.SDL_SCANCODE_LSHIFT => if (event.key.down) {
                     app.debug_show_vram = !app.debug_show_vram;
                 },
-                c.SDL_SCANCODE_P => app.debug_print = event.key.down,
+                c.SDL_SCANCODE_P => app.debug_print1 = event.key.down,
+                c.SDL_SCANCODE_U => app.debug_print2 = event.key.down,
                 c.SDL_SCANCODE_F => app.debug_uncap_framerate = event.key.down,
                 else => {},
             }
@@ -335,10 +338,20 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     app.time_dt = time - app.time;
     app.time = time;
 
-    if (app.debug_print) {
+    if (app.debug_print1) {
+        app.debug_print1 = false;
         std.log.debug("debug_print", .{});
         std.debug.print("  Cycle={d}", .{app.gb_bus.clock});
         std.debug.print("  {f}\n", .{app.gb_cpu});
+    }
+    if (app.debug_print2) {
+        app.debug_print2 = false;
+        std.debug.print("  WRAM\n", .{});
+        for (0..0x80) |i| {
+            std.debug.print("  ", .{});
+            for (0..0x20) |j| std.debug.print("{X:0>2} ", .{app.gb_bus.WRAM[i * 0x20 + j]});
+            std.debug.print("\n", .{});
+        }
         //std.debug.print("  OBP: {f} {f}\n", .{ app.gb_ppu.OBP[0], app.gb_ppu.OBP[0] });
         //std.debug.print("  oam_data\n", .{});
         //for (0..5) |i| {
@@ -355,7 +368,6 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
         //    std.debug.print("\n", .{});
         //}
     }
-    app.debug_print = false;
 
     SDLEP(c.SDL_SetRenderDrawColor(app.rd.renderer, 0x00, 0x00, 0x22, 0xFF));
     SDLEP(c.SDL_RenderClear(app.rd.renderer));
