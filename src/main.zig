@@ -84,11 +84,12 @@ pub const App = struct {
     gb_timer: Timer,
 
     step_mode: StepMode,
+    debug_step_mode: StepMode, // storage of last debug-related step mode for auto-selection
     debug_uncap_framerate: bool,
     debug_show_vram: bool,
     debug_print: bool,
 
-    const StepMode = enum { playing, stopped, vblank };
+    const StepMode = enum { playing, stopped, hblank, vblank };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -152,6 +153,7 @@ pub const App = struct {
         //while (self.gb_cpu.PC != 0x100) try self.gb_bus.tick();
 
         self.step_mode = .playing;
+        self.debug_step_mode = .vblank;
         self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
         self.debug_print = false;
@@ -189,6 +191,8 @@ pub const App = struct {
             => {},
             .playing,
             => while (pushed < addtl_amount) self.advance_to_apu_frame(&pushed),
+            .hblank,
+            => self.advance_to_hblank_maybe(&pushed, addtl_amount),
             .vblank,
             => self.advance_to_vblank_maybe(&pushed, addtl_amount),
         }
@@ -208,7 +212,21 @@ pub const App = struct {
             samples.* += self.advance_one_tcycle();
     }
 
+    pub fn advance_to_hblank_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        assert(self.step_mode == .hblank);
+        const current_hblank = self.gb_ppu.info_count_hblank;
+        while (samples.* < max_samples) {
+            samples.* += self.advance_one_tcycle();
+            if (self.gb_ppu.info_count_hblank > current_hblank) {
+                @branchHint(.unlikely);
+                self.step_mode = .stopped;
+                break;
+            }
+        }
+    }
+
     pub fn advance_to_vblank_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        assert(self.step_mode == .vblank);
         const current_vblank = self.gb_ppu.info_count_vblank;
         while (samples.* < max_samples) {
             samples.* += self.advance_one_tcycle();
@@ -218,6 +236,11 @@ pub const App = struct {
                 break;
             }
         }
+    }
+
+    pub fn set_debug_step(self: *App, mode: StepMode) void {
+        self.step_mode = mode;
+        self.debug_step_mode = mode;
     }
 };
 
@@ -250,8 +273,10 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             app.input.handle_event(event);
 
             switch (event.key.scancode) {
+                c.SDL_SCANCODE_1 => if (event.key.down) app.set_debug_step(.vblank),
+                c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.hblank),
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
-                    app.step_mode = .vblank;
+                    app.step_mode = app.debug_step_mode;
                 },
                 c.SDL_SCANCODE_RETURN => if (event.key.down) {
                     app.step_mode = if (app.step_mode == .stopped) .playing else .stopped;
