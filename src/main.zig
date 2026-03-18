@@ -89,7 +89,7 @@ pub const App = struct {
     debug_show_vram: bool,
     debug_print: bool,
 
-    const StepMode = enum { playing, stopped, hblank, vblank };
+    const StepMode = enum { playing, stopped, tcycle, mcycle, hblank, vblank };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -191,6 +191,10 @@ pub const App = struct {
             => {},
             .playing,
             => while (pushed < addtl_amount) self.advance_to_apu_frame(&pushed),
+            .tcycle,
+            => _ = self.advance_to_tcycle(&pushed),
+            .mcycle,
+            => _ = self.advance_to_mcycle(&pushed),
             .hblank,
             => self.advance_to_hblank_maybe(&pushed, addtl_amount),
             .vblank,
@@ -204,6 +208,19 @@ pub const App = struct {
         self.gb_bus.tick();
         const samples = self.gb_apu.sample(); // TODO: FIR filter?
         return self.audio.sample_accumulate(samples.L, samples.R);
+    }
+
+    pub fn advance_to_tcycle(self: *App, samples: *c_int) void {
+        assert(self.step_mode == .tcycle);
+        samples.* += self.advance_one_tcycle();
+        self.step_mode = .stopped;
+    }
+
+    pub fn advance_to_mcycle(self: *App, samples: *c_int) void {
+        assert(self.step_mode == .mcycle);
+        const cycles = 4 - self.gb_bus.clock % 4;
+        for (0..cycles) |_| samples.* += self.advance_one_tcycle();
+        self.step_mode = .stopped;
     }
 
     pub fn advance_to_apu_frame(self: *App, samples: *c_int) void {
@@ -275,6 +292,8 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             switch (event.key.scancode) {
                 c.SDL_SCANCODE_1 => if (event.key.down) app.set_debug_step(.vblank),
                 c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.hblank),
+                c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.mcycle),
+                c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.tcycle),
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
                     app.step_mode = app.debug_step_mode;
                 },
