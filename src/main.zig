@@ -21,25 +21,6 @@ const Audio = @import("app_audio.zig");
 const Input = @import("app_input.zig");
 
 const BOOT = @embedFile("boot-dmg");
-// test roms
-//const GAME = @embedFile("game-dmg-acid2");
-//const GAME = @embedFile("game-blargg-cpu-instrs");
-//const GAME = @embedFile("game-blargg-cpu-instrs-01");
-//const GAME = @embedFile("game-mooneye-mbc1-bits-ramg");
-//const GAME = @embedFile("game-bully");
-//const GAME = @embedFile("game-noise-test");
-//const GAME = @embedFile("game-square-test");
-// games
-//const GAME = @embedFile("game-tetris");
-//const GAME = @embedFile("game-tennis");
-//const GAME = @embedFile("game-mario");
-//const GAME = @embedFile("game-drmario");
-const GAME = @embedFile("game-zelda");
-//const GAME = @embedFile("game-pokemon-yellow"); // type 1B: MBC5+RAM+BATTERY
-//const GAME = @embedFile("game-pokemon-silver"); // type 10: MBC3+RAM+BATTERY+RTC
-//const GAME = @embedFile("game-warioland2"); // type 13: MBC3+RAM+BATTERY
-//const GAME = @embedFile("game-kirbypinball"); // type 06: MBC2+BATTERY
-//const GAME = @embedFile("game-dragonball"); // type 06: MBC2+BATTERY
 
 var ERAM = std.mem.zeroes([0x20000]u8); // max ram size regardless of cart/mapper (128KiB)
 var WRAM = std.mem.zeroes([0x2000]u8);
@@ -85,6 +66,8 @@ pub const App = struct {
     gpa: std.heap.DebugAllocator(.{}),
     alloc: std.mem.Allocator,
 
+    game: []u8,
+
     rd: Renderer,
     video: Video,
     audio: Audio,
@@ -107,19 +90,35 @@ pub const App = struct {
     debug_show_vram: bool,
     debug_print: bool,
 
-    pub fn init(self: *App) void {
-        c.SDL_SetMainReady();
-        SDLEP(c.SDL_SetAppMetadata("GGBX", "0.0.0", "com.galeforce.ggbx"));
-        SDLEP(c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_AUDIO | c.SDL_INIT_GAMEPAD));
-
+    pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
         self.alloc = self.gpa.allocator();
+
+        // LOAD GAME
+
+        var game_f = std.fs.cwd().openFile(game_path, .{}) catch |e| {
+            std.debug.print("openFile({s}): {t}", .{ game_path, e });
+            return c.SDL_APP_SUCCESS;
+        };
+        defer game_f.close();
+        const game_size = game_f.getEndPos() catch |e| {
+            std.debug.print("getEndPos({s}): {t}", .{ game_path, e });
+            return c.SDL_APP_SUCCESS;
+        };
+        self.game = self.alloc.alloc(u8, game_size) catch |e| {
+            std.debug.print("alloc({s}): {t}", .{ game_path, e });
+            return c.SDL_APP_SUCCESS;
+        };
+        _ = game_f.readAll(self.game) catch |e| {
+            std.debug.print("readAll({s}): {t}", .{ game_path, e });
+            return c.SDL_APP_SUCCESS;
+        };
 
         // APP
 
         self.time = 0;
 
-        self.gb_cart = .init_auto(GAME, &ERAM);
+        self.gb_cart = .init_auto(self.game, &ERAM);
         self.gb_cpu = .init(&self.gb_bus.mmu);
         self.gb_ppu = .init(&self.gb_bus.mmu);
         self.gb_apu = .init(&self.gb_bus.mmu);
@@ -137,6 +136,10 @@ pub const App = struct {
 
         // SDL VIDEO INIT
 
+        c.SDL_SetMainReady();
+        SDLEP(c.SDL_SetAppMetadata("GGBX", "0.0.0", "com.galeforce.ggbx"));
+        SDLEP(c.SDL_Init(c.SDL_INIT_VIDEO | c.SDL_INIT_AUDIO | c.SDL_INIT_GAMEPAD));
+
         self.rd = Renderer.init() catch |e| panic("initializing RenderData failed: {t}", .{e});
         self.audio = .init(self);
         self.video = .init(self.rd.renderer, &MEM_VIDEO, &self.gb_ppu);
@@ -153,10 +156,13 @@ pub const App = struct {
         self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
         self.debug_print = false;
+
+        return c.SDL_APP_CONTINUE;
     }
 
     pub fn deinit(self: *App) void {
-        self.rd.deinit(); // FIXME: don't like this alloc so much
+        self.rd.deinit();
+        self.alloc.free(self.game);
     }
 
     // TODO: worth sanity checking against total_amount?
@@ -202,13 +208,15 @@ pub const App = struct {
 
 var APP: App = undefined;
 
+// FIXME: gives panic-style dump on invalid filename, should just print and return
 pub export fn SDL_AppInit(app: **App, argc: c_int, argv: [*][:0]u8) c.SDL_AppResult {
-    _ = argc;
-    _ = argv;
+    if (argc < 2 or (!std.mem.endsWith(u8, argv[1], ".gb") and !std.mem.endsWith(u8, argv[1], ".gbc"))) {
+        std.debug.print("invalid or missing game path (arg1)\n", .{});
+        return c.SDL_APP_SUCCESS;
+    }
 
-    APP.init();
     app.* = &APP;
-    return c.SDL_APP_CONTINUE;
+    return APP.init(argv[1]);
 }
 
 pub export fn SDL_AppQuit(app: *App, _: c.SDL_AppResult) void {

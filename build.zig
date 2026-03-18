@@ -66,9 +66,6 @@ fn bin_ggbx(b: *Build, opts: *const GlobalOptions) *StepCompile {
     for (EMBED_MAP.ROM_MAP_BOOT) |asset|
         bin.root_module.addAnonymousImport(asset[0], .{ .root_source_file = b.path(asset[1]) });
 
-    for (EMBED_MAP.ROM_MAP_GAME) |asset|
-        bin.root_module.addAnonymousImport(asset[0], .{ .root_source_file = b.path(asset[1]) });
-
     return bin;
 }
 
