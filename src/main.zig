@@ -83,11 +83,12 @@ pub const App = struct {
     gb_cart: Cart, // TODO: relocate
     gb_timer: Timer,
 
-    debug_step_active: bool,
-    debug_step_one_vblank: bool,
+    step_mode: StepMode,
     debug_uncap_framerate: bool,
     debug_show_vram: bool,
     debug_print: bool,
+
+    const StepMode = enum { playing, stopped, vblank };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -150,8 +151,7 @@ pub const App = struct {
         // skip boot sequence for now
         //while (self.gb_cpu.PC != 0x100) try self.gb_bus.tick();
 
-        self.debug_step_active = false;
-        self.debug_step_one_vblank = false;
+        self.step_mode = .playing;
         self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
         self.debug_print = false;
@@ -182,13 +182,16 @@ pub const App = struct {
         _: c_int, // total_amount
     ) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(data.?));
+
         var pushed: c_int = 0;
-
-        if (!self.debug_step_active)
-            return while (pushed < addtl_amount) self.advance_to_apu_frame(&pushed);
-
-        if (self.debug_step_one_vblank)
-            return self.advance_to_vblank_maybe(&pushed, addtl_amount);
+        switch (self.step_mode) {
+            .stopped,
+            => {},
+            .playing,
+            => while (pushed < addtl_amount) self.advance_to_apu_frame(&pushed),
+            .vblank,
+            => self.advance_to_vblank_maybe(&pushed, addtl_amount),
+        }
     }
 
     /// advance one t-cycle, while capturing its audio samples
@@ -211,7 +214,7 @@ pub const App = struct {
             samples.* += self.advance_one_tcycle();
             if (self.gb_ppu.info_count_vblank > current_vblank) {
                 @branchHint(.unlikely);
-                self.debug_step_one_vblank = false;
+                self.step_mode = .stopped;
                 break;
             }
         }
@@ -248,11 +251,10 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
 
             switch (event.key.scancode) {
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
-                    app.debug_step_active = true;
-                    app.debug_step_one_vblank = true;
+                    app.step_mode = .vblank;
                 },
                 c.SDL_SCANCODE_RETURN => if (event.key.down) {
-                    app.debug_step_active = !app.debug_step_active;
+                    app.step_mode = if (app.step_mode == .stopped) .playing else .stopped;
                 },
                 c.SDL_SCANCODE_LSHIFT => if (event.key.down) {
                     app.debug_show_vram = !app.debug_show_vram;
