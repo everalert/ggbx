@@ -77,15 +77,14 @@ pub const App = struct {
     time_dt: i64,
 
     gb_bus: Bus,
-    //gb_mem: MMU.StandardMemory,
     gb_cpu: CPU,
     gb_ppu: PPU,
     gb_apu: APU,
-    gb_timer: Timer,
     gb_cart: Cart, // TODO: relocate
+    gb_timer: Timer,
 
-    debug_step_enabled: bool,
-    debug_step_once: bool,
+    debug_step_active: bool,
+    debug_step_one_vblank: bool,
     debug_uncap_framerate: bool,
     debug_show_vram: bool,
     debug_print: bool,
@@ -151,8 +150,8 @@ pub const App = struct {
         // skip boot sequence for now
         //while (self.gb_cpu.PC != 0x100) try self.gb_bus.tick();
 
-        self.debug_step_enabled = false;
-        self.debug_step_once = false;
+        self.debug_step_active = false;
+        self.debug_step_one_vblank = false;
         self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
         self.debug_print = false;
@@ -183,25 +182,38 @@ pub const App = struct {
         _: c_int, // total_amount
     ) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(data.?));
-
-        if (self.debug_step_enabled and !self.debug_step_once) return;
-
-        const should_stop_at_vblank = self.debug_step_enabled and self.debug_step_once;
-        const current_vblank = self.gb_ppu.info_count_vblank;
-
         var pushed: c_int = 0;
-        var stopped = false;
-        while (pushed < addtl_amount and !stopped) {
-            const current_apu_frame = self.gb_apu.info_count_frame;
-            while (self.gb_apu.info_count_frame <= current_apu_frame) {
-                //self.gb_bus.tick() catch |e| panic("cb_audio_stream cpu.tick error: {t}", .{e});
-                self.gb_bus.tick();
-                const samples = self.gb_apu.sample(); // TODO: FIR filter?
-                pushed += self.audio.sample_accumulate(samples.L, samples.R);
-            }
 
-            self.debug_step_once &= self.gb_ppu.info_count_vblank <= current_vblank;
-            stopped |= should_stop_at_vblank and !self.debug_step_once;
+        if (!self.debug_step_active)
+            return while (pushed < addtl_amount) self.advance_to_apu_frame(&pushed);
+
+        if (self.debug_step_one_vblank)
+            return self.advance_to_vblank_maybe(&pushed, addtl_amount);
+    }
+
+    /// advance one t-cycle, while capturing its audio samples
+    /// @return      audio frames pushed to sound engine (due to accumulation cycling)
+    pub fn advance_one_tcycle(self: *App) c_int {
+        self.gb_bus.tick();
+        const samples = self.gb_apu.sample(); // TODO: FIR filter?
+        return self.audio.sample_accumulate(samples.L, samples.R);
+    }
+
+    pub fn advance_to_apu_frame(self: *App, samples: *c_int) void {
+        const current_apu_frame = self.gb_apu.info_count_frame;
+        while (self.gb_apu.info_count_frame <= current_apu_frame)
+            samples.* += self.advance_one_tcycle();
+    }
+
+    pub fn advance_to_vblank_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        const current_vblank = self.gb_ppu.info_count_vblank;
+        while (samples.* < max_samples) {
+            samples.* += self.advance_one_tcycle();
+            if (self.gb_ppu.info_count_vblank > current_vblank) {
+                @branchHint(.unlikely);
+                self.debug_step_one_vblank = false;
+                break;
+            }
         }
     }
 };
@@ -236,11 +248,11 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
 
             switch (event.key.scancode) {
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
-                    app.debug_step_enabled = true;
-                    app.debug_step_once = true;
+                    app.debug_step_active = true;
+                    app.debug_step_one_vblank = true;
                 },
                 c.SDL_SCANCODE_RETURN => if (event.key.down) {
-                    app.debug_step_enabled = !app.debug_step_enabled;
+                    app.debug_step_active = !app.debug_step_active;
                 },
                 c.SDL_SCANCODE_LSHIFT => if (event.key.down) {
                     app.debug_show_vram = !app.debug_show_vram;
