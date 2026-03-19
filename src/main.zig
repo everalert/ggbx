@@ -90,7 +90,7 @@ pub const App = struct {
     debug_print1: bool,
     debug_print2: bool,
 
-    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, rd_line, rd_frame };
+    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, rd_pixel, rd_line, rd_frame };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -199,11 +199,18 @@ pub const App = struct {
             => _ = self.advance_to_mcycle(&pushed),
             .instruction,
             => _ = self.advance_to_instruction(&pushed),
-            .rd_line,
-            => self.advance_to_rd_line_maybe(&pushed, addtl_amount),
             .rd_frame,
             => self.advance_to_rd_frame_maybe(&pushed, addtl_amount),
+            .rd_line,
+            => self.advance_to_rd_line_maybe(&pushed, addtl_amount),
+            .rd_pixel,
+            => self.advance_to_rd_pixel_maybe(&pushed, addtl_amount),
         }
+    }
+
+    pub fn set_debug_step(self: *App, mode: StepMode) void {
+        self.step_mode = mode;
+        self.debug_step_mode = mode;
     }
 
     /// advance one t-cycle, while capturing its audio samples
@@ -227,49 +234,58 @@ pub const App = struct {
         self.step_mode = .stopped;
     }
 
-    pub fn advance_to_instruction(self: *App, samples: *c_int) void {
-        assert(self.step_mode == .instruction);
-        const current_instruction = self.gb_cpu.info_count_instructions;
-        while (self.gb_cpu.info_count_instructions <= current_instruction)
-            samples.* += self.advance_one_tcycle();
-        self.step_mode = .stopped;
-    }
-
     pub fn advance_to_apu_frame(self: *App, samples: *c_int) void {
         const current_apu_frame = self.gb_apu.info_count_frame;
         while (self.gb_apu.info_count_frame <= current_apu_frame)
             samples.* += self.advance_one_tcycle();
     }
 
-    pub fn advance_to_rd_line_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
-        assert(self.step_mode == .rd_line);
-        const current_line = self.gb_ppu.info_count_render_lines;
+    pub inline fn advance_to_instruction(self: *App, samples: *c_int) void {
+        self.advance_by_counter(.instruction, &self.gb_cpu.info_count_instructions, samples);
+    }
+
+    pub inline fn advance_to_rd_frame_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        self.advance_by_counter_maybe(.rd_frame, &self.gb_ppu.info_count_render_frames, samples, max_samples);
+    }
+
+    pub inline fn advance_to_rd_line_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        self.advance_by_counter_maybe(.rd_line, &self.gb_ppu.info_count_render_lines, samples, max_samples);
+    }
+
+    pub inline fn advance_to_rd_pixel_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        self.advance_by_counter_maybe(.rd_pixel, &self.gb_ppu.info_count_put_pixel, samples, max_samples);
+    }
+
+    pub fn advance_by_counter(
+        self: *App,
+        comptime mode: StepMode,
+        counter: *const u64,
+        samples: *c_int,
+    ) void {
+        assert(self.step_mode == mode);
+        const current_count = counter.*;
+        while (counter.* <= current_count)
+            samples.* += self.advance_one_tcycle();
+        self.step_mode = .stopped;
+    }
+
+    pub fn advance_by_counter_maybe(
+        self: *App,
+        comptime mode: StepMode,
+        counter: *const u64,
+        samples: *c_int,
+        max_samples: c_int,
+    ) void {
+        assert(self.step_mode == mode);
+        const current_count = counter.*;
         while (samples.* < max_samples) {
             samples.* += self.advance_one_tcycle();
-            if (self.gb_ppu.info_count_render_lines > current_line) {
+            if (counter.* > current_count) {
                 @branchHint(.unlikely);
                 self.step_mode = .stopped;
                 break;
             }
         }
-    }
-
-    pub fn advance_to_rd_frame_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
-        assert(self.step_mode == .rd_frame);
-        const current_frame = self.gb_ppu.info_count_render_frames;
-        while (samples.* < max_samples) {
-            samples.* += self.advance_one_tcycle();
-            if (self.gb_ppu.info_count_render_frames > current_frame) {
-                @branchHint(.unlikely);
-                self.step_mode = .stopped;
-                break;
-            }
-        }
-    }
-
-    pub fn set_debug_step(self: *App, mode: StepMode) void {
-        self.step_mode = mode;
-        self.debug_step_mode = mode;
     }
 };
 
@@ -304,9 +320,10 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             switch (event.key.scancode) {
                 c.SDL_SCANCODE_1 => if (event.key.down) app.set_debug_step(.rd_frame),
                 c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.rd_line),
-                c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.instruction),
-                c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.mcycle),
-                c.SDL_SCANCODE_5 => if (event.key.down) app.set_debug_step(.tcycle),
+                c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.rd_pixel),
+                c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.instruction),
+                c.SDL_SCANCODE_6 => if (event.key.down) app.set_debug_step(.mcycle),
+                c.SDL_SCANCODE_7 => if (event.key.down) app.set_debug_step(.tcycle),
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
                     app.step_mode = app.debug_step_mode;
                 },
