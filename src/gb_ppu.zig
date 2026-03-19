@@ -359,7 +359,7 @@ pub fn tick(self: *PPU) void {
 }
 
 fn line_transition_oam_search(self: *PPU) Mode {
-    self.info_count_oam_search += 1;
+    self.info_count_oam_search += 1; // NOTE(@goof): this is where the counter was implemented
 
     // WY=LY condition only checked each line at start of OAM search
     self.frame_window_y_seen |= self.R[R_LY] == self.R[R_WY];

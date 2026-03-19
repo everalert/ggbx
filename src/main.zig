@@ -90,7 +90,7 @@ pub const App = struct {
     debug_print1: bool,
     debug_print2: bool,
 
-    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, rd_pixel, rd_line, rd_frame };
+    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, rd_pixel, rd_line, rd_frame, ppu_oamsearch };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -205,6 +205,8 @@ pub const App = struct {
             => self.advance_to_rd_line_maybe(&pushed, addtl_amount),
             .rd_pixel,
             => self.advance_to_rd_pixel_maybe(&pushed, addtl_amount),
+            .ppu_oamsearch,
+            => self.advance_to_ppu_oamsearch_maybe(&pushed, addtl_amount),
         }
     }
 
@@ -254,6 +256,10 @@ pub const App = struct {
 
     pub inline fn advance_to_rd_pixel_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
         self.advance_by_counter_maybe(.rd_pixel, &self.gb_ppu.info_count_put_pixel, samples, max_samples);
+    }
+
+    pub inline fn advance_to_ppu_oamsearch_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        self.advance_by_counter_maybe(.ppu_oamsearch, &self.gb_ppu.info_count_oam_search, samples, max_samples);
     }
 
     pub fn advance_by_counter(
@@ -322,6 +328,7 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
                 c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.rd_line),
                 c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.rd_pixel),
                 c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.instruction),
+                c.SDL_SCANCODE_5 => if (event.key.down) app.set_debug_step(.ppu_oamsearch),
                 c.SDL_SCANCODE_6 => if (event.key.down) app.set_debug_step(.mcycle),
                 c.SDL_SCANCODE_7 => if (event.key.down) app.set_debug_step(.tcycle),
                 c.SDL_SCANCODE_SPACE => if (event.key.down) {
