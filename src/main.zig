@@ -229,9 +229,8 @@ pub const App = struct {
 
     pub fn advance_to_instruction(self: *App, samples: *c_int) void {
         assert(self.step_mode == .instruction);
-        const current_pc = self.gb_cpu.PC;
-        const current_ir = self.gb_cpu.IR;
-        while ((self.gb_cpu.PC == current_pc) & (self.gb_cpu.IR == current_ir))
+        const current_instruction = self.gb_cpu.info_count_instructions;
+        while (self.gb_cpu.info_count_instructions <= current_instruction)
             samples.* += self.advance_one_tcycle();
         self.step_mode = .stopped;
     }

@@ -26,7 +26,9 @@ Stopped: bool,
 
 ClockRate: u64, // 4194304
 ClockCycle: u64, // t-cycles
+info_count_instructions: u64,
 
+// FIXME: remove zeroInit
 pub fn init(mmu: *MMU) CPU {
     return std.mem.zeroInit(CPU, .{ .mmu = mmu });
 }
@@ -55,9 +57,6 @@ pub fn tick(self: *CPU) !void {
         self.Stopped = false;
     }
 
-    // TODO: call cpu tick from bus/memory instead
-    //self.mmu.tick();
-
     self.ClockCycle += 1;
     if (self.ClockCycle % 4 == 0) self.mcycle_queue -|= 1;
     if (self.ClockCycle % 4 != 0 or self.mcycle_queue > 0) return;
@@ -75,6 +74,7 @@ pub fn tick(self: *CPU) !void {
     const inst: Instruction = .decode(inst_data, self.PrefixLatched);
     self.PrefixLatched = inst.opcode == .PREFIX;
     self.IR = inst_data;
+    self.info_count_instructions += 1;
 
     switch (inst.opcode) {
         .LD => {
@@ -773,6 +773,10 @@ pub fn format(self: CPU, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.print(
         " B:{X:0>2} C:{X:0>2} D:{X:0>2} E:{X:0>2} H:{X:0>2} L:{X:0>2} F:{f} A:{X:0>2}",
         .{ self.R[0], self.R[1], self.R[2], self.R[3], self.R[4], self.R[5], @as(Flags, @bitCast(self.R[6])), self.R[7] },
+    );
+    try writer.print(
+        " HALT:{d} STOP:{d}",
+        .{ @intFromBool(self.Halted), @intFromBool(self.Stopped) },
     );
     try writer.print(")", .{});
 }
