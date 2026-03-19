@@ -90,7 +90,7 @@ pub const App = struct {
     debug_print1: bool,
     debug_print2: bool,
 
-    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, hblank, vblank };
+    const StepMode = enum { playing, stopped, tcycle, mcycle, instruction, rd_line, rd_frame };
 
     pub fn init(self: *App, game_path: []const u8) c.SDL_AppResult {
         self.gpa = .{};
@@ -154,7 +154,7 @@ pub const App = struct {
         //while (self.gb_cpu.PC != 0x100) try self.gb_bus.tick();
 
         self.step_mode = .playing;
-        self.debug_step_mode = .vblank;
+        self.debug_step_mode = .rd_frame;
         self.debug_uncap_framerate = false;
         self.debug_show_vram = false;
         self.debug_print1 = false;
@@ -199,10 +199,10 @@ pub const App = struct {
             => _ = self.advance_to_mcycle(&pushed),
             .instruction,
             => _ = self.advance_to_instruction(&pushed),
-            .hblank,
-            => self.advance_to_hblank_maybe(&pushed, addtl_amount),
-            .vblank,
-            => self.advance_to_vblank_maybe(&pushed, addtl_amount),
+            .rd_line,
+            => self.advance_to_rd_line_maybe(&pushed, addtl_amount),
+            .rd_frame,
+            => self.advance_to_rd_frame_maybe(&pushed, addtl_amount),
         }
     }
 
@@ -242,12 +242,12 @@ pub const App = struct {
             samples.* += self.advance_one_tcycle();
     }
 
-    pub fn advance_to_hblank_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
-        assert(self.step_mode == .hblank);
-        const current_hblank = self.gb_ppu.info_count_hblank;
+    pub fn advance_to_rd_line_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        assert(self.step_mode == .rd_line);
+        const current_line = self.gb_ppu.info_count_render_lines;
         while (samples.* < max_samples) {
             samples.* += self.advance_one_tcycle();
-            if (self.gb_ppu.info_count_hblank > current_hblank) {
+            if (self.gb_ppu.info_count_render_lines > current_line) {
                 @branchHint(.unlikely);
                 self.step_mode = .stopped;
                 break;
@@ -255,12 +255,12 @@ pub const App = struct {
         }
     }
 
-    pub fn advance_to_vblank_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
-        assert(self.step_mode == .vblank);
-        const current_vblank = self.gb_ppu.info_count_vblank;
+    pub fn advance_to_rd_frame_maybe(self: *App, samples: *c_int, max_samples: c_int) void {
+        assert(self.step_mode == .rd_frame);
+        const current_frame = self.gb_ppu.info_count_render_frames;
         while (samples.* < max_samples) {
             samples.* += self.advance_one_tcycle();
-            if (self.gb_ppu.info_count_vblank > current_vblank) {
+            if (self.gb_ppu.info_count_render_frames > current_frame) {
                 @branchHint(.unlikely);
                 self.step_mode = .stopped;
                 break;
@@ -303,8 +303,8 @@ pub export fn SDL_AppEvent(app: *App, event: *c.SDL_Event) c.SDL_AppResult {
             app.input.handle_event(event);
 
             switch (event.key.scancode) {
-                c.SDL_SCANCODE_1 => if (event.key.down) app.set_debug_step(.vblank),
-                c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.hblank),
+                c.SDL_SCANCODE_1 => if (event.key.down) app.set_debug_step(.rd_frame),
+                c.SDL_SCANCODE_2 => if (event.key.down) app.set_debug_step(.rd_line),
                 c.SDL_SCANCODE_3 => if (event.key.down) app.set_debug_step(.instruction),
                 c.SDL_SCANCODE_4 => if (event.key.down) app.set_debug_step(.mcycle),
                 c.SDL_SCANCODE_5 => if (event.key.down) app.set_debug_step(.tcycle),
@@ -381,7 +381,12 @@ pub export fn SDL_AppIterate(app: *App) c.SDL_AppResult {
     //  that doesn't stall still needs to be investigated
     //SDLEP(c.SDL_LockAudioStream(app.audio.stream));
     //defer SDLEP(c.SDL_UnlockAudioStream(app.audio.stream));
-    app.video.copy_buffers();
+
+    // the ppu impl uses an implicit backbuffer, so even though rendering and
+    // emulation are threaded we just copy without a lock/barrier, because we
+    // assume that the actual pixel creation will never catch up to our position
+    // in the frontbuffer during the copy
+    app.video.copy_buffers(app.step_mode != .playing);
 
     app.video.draw_screen(app.rd.renderer, 0, 0, SCREEN_SCALE);
     if (app.debug_show_vram) {

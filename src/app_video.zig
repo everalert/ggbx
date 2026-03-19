@@ -23,7 +23,8 @@ framebuffer_vram_maps: []u8,
 /// raw LCD data, to be copied immediately before rendering to avoid race conditions
 copybuffer_screen: [0x1680]u8,
 copybuffer_screen_dirty: bool,
-rendered_vbuffer: u64,
+rendered_frame: u64,
+rendered_pixel: u64,
 
 const PIXELFORMAT = c.SDL_PIXELFORMAT_RGBA8888;
 
@@ -62,7 +63,8 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, ppu: *PPU) Video {
         .framebuffer_vram_maps = buffer[OFF_FRAMEBUFFER_VRAM_MAPS..END_FRAMEBUFFER_VRAM_MAPS],
         .copybuffer_screen = std.mem.zeroes([0x1680]u8),
         .copybuffer_screen_dirty = false,
-        .rendered_vbuffer = 0,
+        .rendered_frame = 0,
+        .rendered_pixel = 0,
     };
 }
 
@@ -73,12 +75,18 @@ pub fn init(renderer: *c.SDL_Renderer, buffer: []u8, ppu: *PPU) Video {
 //  was never doing operations during CPU ticks to begin with
 /// acquire data before doing rendering operations. access to PPU should be blocked
 /// when calling this function (generally, indirectly via blocking CPU ticks)
-pub fn copy_buffers(self: *Video) void {
-    if (self.ppu.info_count_vblank <= self.rendered_vbuffer) return;
-    self.rendered_vbuffer = self.ppu.info_count_vblank;
+pub fn copy_buffers(self: *Video, to_pixel: bool) void {
+    if (self.ppu.info_count_render_frames > self.rendered_frame) {
+        self.rendered_frame = self.ppu.info_count_render_frames;
+        self.ppu.copy_framebuffer(&self.copybuffer_screen);
+        self.copybuffer_screen_dirty = true;
+    }
 
-    @memcpy(&self.copybuffer_screen, &self.ppu.LCD[self.ppu.LCDi -% 1]); // copy prev swapchain buffer
-    self.copybuffer_screen_dirty = true;
+    if (to_pixel & (self.ppu.info_count_put_pixel > self.rendered_pixel)) {
+        self.rendered_pixel = self.ppu.info_count_put_pixel;
+        self.ppu.copy_framebuffer_partial(&self.copybuffer_screen);
+        self.copybuffer_screen_dirty = true;
+    }
 }
 
 pub fn draw_screen(self: *Video, r: *c.SDL_Renderer, x: f32, y: f32, s: f32) void {

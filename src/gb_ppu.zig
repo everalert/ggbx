@@ -17,8 +17,9 @@ const BusIO = Bus.BusIO;
 bus: BusIO,
 mmu: *MMU,
 
-LCD: [2][0x1680]u8, // LCD "swapchain" to guarantee users always have a vblank frame available
-LCDi: u1,
+/// packed array of 2-bit pixels
+LCD: [SWAPCHAIN_SIZE]u8, // maintain back and front buffers for thread-safe copying
+LCDi: u16, // current pixel (NOT bit or byte position) in swapchain; will always be in backbuffer part
 RAM: [0x2000]u8,
 R: [0x0C]u8,
 LCDC: FlagLCDC,
@@ -59,6 +60,8 @@ frame_window_y: u8,
 frame_window_y_seen: bool,
 
 // reference information for users to track
+info_count_render_frames: u64, // counted from pixels, not blank event
+info_count_render_lines: u64, // counted from pixels, not blank event; not to be confused with scanlines
 info_count_vblank: u64,
 info_count_hblank: u64,
 info_count_oam_search: u64,
@@ -79,6 +82,11 @@ pub const R_WY = 10;
 pub const R_WX = 11;
 
 pub const COLOR_MAP = [_]u24{ 0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000 };
+
+pub const FRAME_PIXELS = 160 * 144;
+pub const FRAME_SIZE = 0x1680;
+pub const SWAPCHAIN_PIXELS = FRAME_PIXELS * 2;
+pub const SWAPCHAIN_SIZE = FRAME_SIZE * 2;
 
 const Mode = enum(u2) { HBlank = 0, VBlank = 1, OAMSearch = 2, PixelTransfer = 3 };
 const FetchMode = enum(u1) { background, object };
@@ -217,7 +225,7 @@ pub fn init(mmu: *MMU) PPU {
         .bus = .{ .vtbl = &BusVtbl },
         .mmu = mmu,
         .R = std.mem.zeroes([0xC]u8),
-        .LCD = std.mem.zeroes([2][0x1680]u8),
+        .LCD = std.mem.zeroes([SWAPCHAIN_SIZE]u8),
         .LCDi = 0,
         .RAM = std.mem.zeroes([0x2000]u8),
         .LCDC = .init,
@@ -257,7 +265,37 @@ pub fn init(mmu: *MMU) PPU {
         .info_count_oam_search = 0,
         .info_count_pixel_transfer = 0,
         .info_count_put_pixel = 0,
+        .info_count_render_frames = 0,
+        .info_count_render_lines = 0,
     };
+}
+
+/// copy frontbuffer (the currently presenting complete frame) to output buffer
+pub fn copy_framebuffer(self: *const PPU, out: []u8) void {
+    assert(out.len == FRAME_SIZE);
+    const start = ((self.LCDi / FRAME_PIXELS) ^ 1) * FRAME_SIZE;
+    @memcpy(out, self.LCD[start .. start + FRAME_SIZE]);
+}
+
+/// copy updated pixels in backbuffer to the top of output buffer, causing tearing
+/// if necessary. to ensure whole output buffer is up-to-date, call in combination
+/// with `copy_framebuffer`
+pub fn copy_framebuffer_partial(self: *const PPU, out: []u8) void {
+    assert(out.len == FRAME_SIZE);
+
+    const i = self.LCDi; // thread safety
+
+    const st = (i / FRAME_PIXELS) * FRAME_SIZE;
+    const ed = i / 4;
+    const ed_prev = (ed + FRAME_SIZE) % SWAPCHAIN_SIZE;
+    const len = ed - st;
+
+    const excess = i % 4;
+    const mask = (@as(u8, 1) << @as(u3, @truncate(excess)) * 2) -% 1;
+    const last = (self.LCD[ed] & mask) | (self.LCD[ed_prev] & ~mask);
+
+    @memcpy(out[0..len], self.LCD[st..ed]);
+    out[ed % FRAME_SIZE] = last;
 }
 
 // t-cycle tick
@@ -363,7 +401,6 @@ fn line_transition_hblank(self: *PPU) Mode {
 
 fn line_transition_vblank(self: *PPU) Mode {
     self.info_count_vblank += 1;
-    self.LCDi +%= 1;
 
     self.mmu.send_irq_vblank();
     return .VBlank;
@@ -393,9 +430,11 @@ fn fifo_push(self: *PPU) void {
         (ob.Attr.BWPriority and self.LCDC.BWEnable and pi_bg > 0);
 
     const ci = if (use_bg) ci_bg else ci_ob;
-    const lcd_i = @as(usize, self.R[R_LY]) * 160 + self.LX;
-    std.mem.writePackedIntNative(u2, &self.LCD[self.LCDi], lcd_i * 2, ci);
+    std.mem.writePackedIntNative(u2, &self.LCD, self.LCDi * 2, ci);
+    self.LCDi = (self.LCDi + 1) % SWAPCHAIN_PIXELS;
     self.info_count_put_pixel += 1;
+    self.info_count_render_frames += @intFromBool(self.info_count_put_pixel % FRAME_PIXELS == 0);
+    self.info_count_render_lines += @intFromBool(self.info_count_put_pixel % 160 == 0);
 
     self.LX += 1;
     self.fetch_shifter_x += 1;
